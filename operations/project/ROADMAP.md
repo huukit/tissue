@@ -52,6 +52,15 @@ Owner-reported cosmetics + fixes after deploying v0.1.8, all landed on main (Tes
 - **#132** `deploy/install.sh` one-command box setup / migration off root — PR #248
 - Tagged **v0.1.9**. Next: owner re-review on the box (fixtures via `tools/dev-fixture-demo.sh`), then #239/#240 mobile, #188 dioxus trial, #234–#236, #3 gates.
 
+## Done — v0.1.10 ✓ (CI round, 2026-11-06) and v0.1.11 ✓ (stacked-branch round, 2026-11-29)
+
+- v0.1.10: #236 PR-stage smoke+container (PR #259), #234 ci-audit workflow (PR #260), #235 split rust jobs (PR #261)
+- v0.1.11: stacked chain merged one-by-one — #242 tmp-race flake fix (#262), #243 man-page freshness guard (#263), #150 branch-hygiene guard (#264), #178 projects-as-main-unit (#265), #239 mobile-responsive (#266); tagged v0.1.11
+
+## Now — v0.1.12: UI polish (#269)
+
+Owner: "make the ui nicer" — one branch `vibe/ui-polish-269` off main: design tokens + dark theme (prefers-color-scheme), type scale, component states, empty states, proposal-diff styling; plain aesthetic kept (#168), #239 mobile preserved, markup/CSS only. Parallel: #267 `vibe/dioxus-188` trial untouched. Gate: Tester PASS → merge → bump → **tag v0.1.12** → owner visual review on the box (light+dark, desktop+phone).
+
 ## Next — owner smoke of v0.1.8 (#140 checklist)
 
 ## Next — v0.1.6-dioxus UI trial (#188)
