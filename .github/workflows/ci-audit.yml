@@ -48,3 +48,42 @@ jobs:
             gh issue comment "$coordination" --repo "$repo" --body "CI audit (#234): PR #$num head \`$sha\` (${sha:0:7}) has no completed CI run — commented on the PR. Title: $title"
             echo "flagged PR #$num @ ${sha:0:7}"
           done
+
+  branch-hygiene:
+    name: flag stale vibe/* branches — merged into main but not deleted (#150)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Flag merged-but-not-deleted vibe/* branches
+        shell: bash
+        run: |
+          set -eu
+          repo="huukit/tissue"
+          coordination=232
+          # Branches of open PRs are legitimate; any other vibe/* branch that
+          # is an ancestor of main is merged and should be auto-deleted once
+          # the repo setting "Automatically delete head branches" is on (#150).
+          gh pr list --repo "$repo" --state open --json headRefName --jq -r '.[].headRefName' | sort -u > /tmp/open-branches.txt || true
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --quiet
+          for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/vibe/); do
+            name="${b#origin/}"
+            if grep -qx "$name" /tmp/open-branches.txt; then
+              echo "$name: open-PR branch, ok"
+              continue
+            fi
+            if git merge-base --is-ancestor "$b" origin/main; then
+              echo "$name: MERGED into main but still on the remote (stale)"
+              gh issue comment "$coordination" --repo "$repo" --body "Branch hygiene (#150): \`$name\` is an ancestor of main (merged) but still on the remote with no open PR — safe to delete (\`git push origin --delete $name\`). Flipping on repo setting 'Automatically delete head branches' makes this automatic. Refs #150"
+            else
+              echo "$name: no open PR and NOT merged — investigate before deleting"
+              gh issue comment "$coordination" --repo "$repo" --body "Branch hygiene (#150): \`$name\` is on the remote with no open PR and is not merged into main — verify it is abandoned work before deleting. Refs #150"
+            fi
+          done
