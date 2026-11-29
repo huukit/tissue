@@ -1336,3 +1336,35 @@ fn project_selector_tops_sidebar_and_projects_page_ships_178() {
         "Projects page markers: {js}"
     );
 }
+
+/// #239: mobile pass — at ≤45rem the layout stacks (flex-direction: column),
+/// the nav wraps into a row, tap targets are ≥44px, toolbars/tabs wrap, and
+/// pre/table get bounded horizontal scroll; the desktop flex layout outside
+/// the media query is unchanged.
+#[test]
+fn mobile_layout_rules_239() {
+    let repo = Scratch::new("mobile-239");
+    let server = start_server(&repo);
+    let (status, css) = get(&server.addr, "/style.css");
+    assert!(status.contains("200"), "style.css: {status}");
+    let media = css
+        .find("@media (max-width: 45rem)")
+        .expect("mobile media query");
+    let block = &css[media..];
+    for needle in [
+        "flex-direction: column",
+        "flex-direction: row",
+        "min-height: 44px",
+        "flex-wrap: wrap",
+        "overflow-x: auto",
+        "width: auto",
+    ] {
+        assert!(block.contains(needle), "mobile block has {needle}");
+    }
+    // desktop layout outside the media query is untouched (AC2)
+    let desktop = &css[..media];
+    assert!(
+        desktop.contains(".layout {\n  display: flex;"),
+        "desktop flex layout intact"
+    );
+}

@@ -213,6 +213,32 @@ body {
 @media (max-width: 45rem) {
   .layout { flex-direction: column; }
   .sidebar { width: auto; flex: none; border-right: none; border-bottom: 1px solid var(--border); }
+  /* #239: compact stacked sidebar (the mobile equivalent of a hamburger —
+     no JS): nav wraps into a row of chips, filters stay reachable. */
+  .nav { flex-direction: row; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem; }
+  .topbar { padding: 0.75rem 1rem; }
+  .content { padding: 0.75rem 1rem 2rem; max-width: none; }
+  .list-toolbar { flex-wrap: wrap; }
+  .tabs { flex-wrap: wrap; }
+  /* #239: tap targets ≥ 44px on touch widths. */
+  .btn, .tab, .nav-link, .project-select, .filter-select, .search,
+  .settings-section input, .settings-section select, .settings-section textarea,
+  .new-issue-form input, .new-issue-form textarea, .token-input {
+    min-height: 44px;
+  }
+  .btn, .tab, .nav-link { display: inline-flex; align-items: center; justify-content: center; }
+  /* #239: no horizontal scroll at 360–430px. */
+  .body pre, .body table { display: block; max-width: 100%; overflow-x: auto; }
+  .issue-row { padding: 0.6rem 0.75rem; }
+  .settings-section { padding: 1rem; }
+  .edit-fields { gap: 0.6rem; }
+}
+
+@media (max-width: 30rem) {
+  /* #239: phone widths (360–430px) — tighten type and chips further. */
+  .topbar h1 { font-size: 1.2rem; }
+  .meta-strip { gap: 0.2rem 0.6rem; }
+  .proposal-actions { flex-wrap: wrap; }
 }
 
 /* Stage 3 (#98): review surface — token bar, proposal cards, timeline. */
