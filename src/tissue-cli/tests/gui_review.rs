@@ -1310,3 +1310,29 @@ fn human_side_history_endpoint_and_gui_252() {
         "history section in app.js: {js}"
     );
 }
+
+/// #178: projects are the main unit — the project selector is the TOP
+/// element of the sidebar (before the nav), the nav has a Projects item, and
+/// the Projects page ships with counts + create form.
+#[test]
+fn project_selector_tops_sidebar_and_projects_page_ships_178() {
+    let repo = Scratch::new("projects-178");
+    let server = start_server(&repo);
+    let (status, html) = get(&server.addr, "/");
+    assert!(status.contains("200"), "index: {status}");
+    let i_sel = html
+        .find("project-block")
+        .expect("project block in sidebar");
+    let i_nav = html.find("<ul class=\"nav\">").expect("nav list");
+    assert!(i_sel < i_nav, "project selector is above the nav: {html}");
+    assert!(
+        html.contains("#/projects") && html.contains("data-view=\"projects\""),
+        "Projects nav item: {html}"
+    );
+    let (status, js) = get(&server.addr, "/app.js");
+    assert!(status.contains("200"));
+    assert!(
+        js.contains("+ New project") && js.contains("awaiting decision"),
+        "Projects page markers: {js}"
+    );
+}
