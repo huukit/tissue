@@ -1,19 +1,96 @@
+/* #269 design tokens: the single source of truth for color, spacing, radius,
+   shadow and type. No raw hex outside this block and the dark override below
+   — components consume tokens only. */
 :root {
+  /* palette */
   --bg: #fafafa;
+  --bg-subtle: #f4f4f4;
   --card: #ffffff;
   --text: #1a1a1a;
   --muted: #6a6a6a;
   --border: #e0e0e0;
+  --border-strong: #c8c8c8;
   --accent: #0b62c4;
-  --badge-review: #b35900;
-  --badge-review-bg: #fff3e0;
+  --accent-hover: #0a56ad;
+  --accent-contrast: #ffffff;
+  --accent-bg: #e8f1fc;
+  --accent-alt: #6a3fb5;
+  --accent-alt-bg: #f1ebfb;
+  /* semantic */
+  --success: #1b7f3b;
+  --success-bg: #eef8f3;
+  --warn: #b26a00;
+  --warn-bg: #fff3e0;
+  --danger: #b00020;
+  --danger-bg: #fdecea;
+  --danger-border: #f5c6cb;
+  /* issue workflow statuses (#211) */
   --status-open: #1b7f3b;
   --status-progress: #0b62c4;
   --status-closed: #8a8a8a;
-  /* #211: workflow statuses. */
   --status-review: #b26a00;
   --status-done: #146c2e;
   --status-rejected: #b02a2a;
+  --badge-review: var(--warn);
+  --badge-review-bg: var(--warn-bg);
+  /* spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  /* radius scale */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+  /* shadow scale */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-pop: 0 4px 14px rgba(0, 0, 0, 0.1);
+  /* type scale (12 / 14 / 16 / 20 / 24) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  /* one focus ring for every interactive element */
+  --focus-ring: 0 0 0 2px var(--accent);
+}
+
+/* #269: dark theme — a pure token override via prefers-color-scheme, zero JS.
+   Both themes keep readable contrast (the accent flips to a lighter blue and
+   --accent-contrast flips with it, so accent buttons stay readable). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --bg-subtle: #1d2026;
+    --card: #1e2127;
+    --text: #e6e8eb;
+    --muted: #9aa1ab;
+    --border: #2e333b;
+    --border-strong: #3f4652;
+    --accent: #6ea8ff;
+    --accent-hover: #8fbcff;
+    --accent-contrast: #10131a;
+    --accent-bg: #1d2f4a;
+    --accent-alt: #b79af0;
+    --accent-alt-bg: #2a2140;
+    --success: #4cc38a;
+    --success-bg: #16301f;
+    --warn: #e0a44a;
+    --warn-bg: #33270f;
+    --danger: #ff7a7a;
+    --danger-bg: #3a1c1e;
+    --danger-border: #5c2a2d;
+    --status-open: #4cc38a;
+    --status-progress: #6ea8ff;
+    --status-closed: #8a8f98;
+    --status-review: #e0a44a;
+    --status-done: #4cc38a;
+    --status-rejected: #ff7a7a;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-pop: 0 4px 14px rgba(0, 0, 0, 0.55);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -58,7 +135,7 @@ body {
   font-weight: 500;
 }
 .nav-link:hover { background: var(--bg); text-decoration: none; }
-.nav-link.active { background: var(--accent); color: #fff; }
+.nav-link.active { background: var(--accent); color: var(--accent-contrast); }
 
 .sidebar-heading {
   margin: 0 0 0.4rem;
@@ -103,9 +180,9 @@ body {
 .loading { color: var(--muted); padding: 2rem 0; text-align: center; }
 /* #168: errors are banners — visible, left-aligned, works full-view or inline. */
 .error {
-  color: #b00020;
-  background: #fdecea;
-  border: 1px solid #f5c6cb;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
   border-radius: 6px;
   padding: 0.6rem 0.9rem;
   text-align: left;
@@ -165,8 +242,8 @@ body {
 
 /* #211: type badge + toolbar filter selects. */
 .type-badge { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-size: 0.8em; }
-.type-feature { color: #6a3fb5; border-color: #6a3fb5; }
-.type-bug { color: #b02a2a; border-color: #b02a2a; }
+.type-feature { color: var(--accent-alt); border-color: var(--accent-alt); }
+.type-bug { color: var(--status-rejected); border-color: var(--status-rejected); }
 .list-toolbar .filter-select { flex: 0 0 auto; margin: 0; }
 
 .badge-review {
@@ -252,28 +329,28 @@ body {
 .token-input {
   flex: 0 1 16rem;
   padding: 0.35rem 0.5rem;
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--bg, #fff);
+  background: var(--bg);
   color: inherit;
 }
 .token-hint { font-size: 0.78rem; opacity: 0.7; }
 .btn {
   padding: 0.35rem 0.8rem;
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--bg, #f6f6f6);
+  background: var(--bg);
   color: inherit;
   cursor: pointer;
   font: inherit;
 }
 .btn:hover { filter: brightness(0.95); }
 .btn-ghost { background: transparent; }
-.btn-approve { border-color: #2c7a4b; color: #2c7a4b; }
-.btn-reject { border-color: #a33; color: #a33; }
+.btn-approve { border-color: var(--success); color: var(--success); }
+.btn-reject { border-color: var(--danger); color: var(--danger); }
 .proposal-list { list-style: none; padding: 0; }
 .proposal-card {
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.8rem 1rem;
   margin-bottom: 0.8rem;
@@ -300,7 +377,7 @@ body {
 .proposal-result { font-size: 0.85rem; opacity: 0.9; }
 .timeline { margin-top: 1.5rem; }
 .timeline-record {
-  border-top: 1px solid var(--border, #eee);
+  border-top: 1px solid var(--border);
   padding: 0.35rem 0;
 }
 .timeline-record summary {
@@ -313,8 +390,8 @@ body {
 .rec-type {
   font-family: monospace;
   font-size: 0.8rem;
-  background: var(--bg, #eee);
-  border: 1px solid var(--border, #ccc);
+  background: var(--bg);
+  border: 1px solid var(--border);
   border-radius: 3px;
   padding: 0 0.35rem;
 }
@@ -322,10 +399,11 @@ body {
 .rec-ts { font-size: 0.78rem; opacity: 0.6; margin-left: auto; }
 .rec-data {
   font-size: 0.8rem;
-  background: var(--bg, #f6f6f6);
+  background: var(--bg);
   border-radius: 4px;
   padding: 0.5rem;
   overflow-x: auto;
+}
 /* Stage 4 (#99): editing + sync controls */
 .token-box {
   margin: 0.5rem 0;
@@ -333,26 +411,26 @@ body {
 }
 .token-box label {
   display: block;
-  color: #666;
+  color: var(--muted);
   margin-bottom: 0.2rem;
 }
 .token-box input {
   font: inherit;
   padding: 0.25rem 0.5rem;
-  border: 1px solid #ccc;
+  border: 1px solid var(--border);
   border-radius: 4px;
   width: min(100%, 24rem);
 }
 .edit-box {
   margin: 0.75rem 0;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fafafa;
+  background: var(--bg);
 }
 .edit-box summary {
   cursor: pointer;
-  color: #555;
+  color: var(--muted);
   font-size: 0.9rem;
 }
 .edit-fields {
@@ -365,31 +443,31 @@ body {
   display: flex;
   flex-direction: column;
   font-size: 0.8rem;
-  color: #666;
+  color: var(--muted);
   gap: 0.2rem;
 }
 .edit-fields input, .edit-fields select {
   font: inherit;
   padding: 0.25rem 0.4rem;
-  border: 1px solid #ccc;
+  border: 1px solid var(--border);
   border-radius: 4px;
 }
 .edit-fields button {
   align-self: flex-end;
   font: inherit;
   padding: 0.3rem 0.8rem;
-  border: 1px solid #888;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--card);
   cursor: pointer;
 }
 .edit-fields button:hover {
-  background: #f0f0f0;
+  background: var(--bg-subtle);
 }
 .edit-result {
   margin-top: 0.4rem;
   font-size: 0.85rem;
-  color: #444;
+  color: var(--muted);
   min-height: 1.2em;
 }
 
@@ -398,13 +476,13 @@ body {
   font-size: 0.72rem;
   padding: 0.1rem 0.45rem;
   border-radius: 999px;
-  border: 1px solid #bbb;
-  color: #555;
-  background: #f5f5f5;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--bg-subtle);
   white-space: nowrap;
 }
-.last-touch-synced { border-color: #2a7; color: #166; background: #eef8f3; }
-.last-touch-ai-proposal { border-color: #c73; color: #a52; background: #fdf3ec; }
+.last-touch-synced { border-color: var(--success); color: var(--success); background: var(--success-bg); }
+.last-touch-ai-proposal { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
 
 /* #137/#200: Settings view — one bordered card per section (Agent connection,
  * API tokens, About). */
@@ -440,9 +518,9 @@ body {
 .settings-section input, .settings-section textarea {
   font: inherit;
   padding: 0.3rem 0.45rem;
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--bg, #fff);
+  background: var(--bg);
   color: inherit;
 }
 .settings-note { font-size: 0.85rem; color: var(--muted); }
@@ -469,7 +547,7 @@ body {
   width: 100%;
   box-sizing: border-box;
   padding: 0.3rem 0.5rem;
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 0.9rem;
 }
@@ -486,7 +564,7 @@ body {
   margin-bottom: 0.6rem;
 }
 .new-issue-form {
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.8rem;
   margin-bottom: 0.8rem;
@@ -503,7 +581,7 @@ body {
 .new-issue-form input,
 .new-issue-form textarea {
   padding: 0.3rem 0.5rem;
-  border: 1px solid var(--border, #ccc);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 0.9rem;
   font-family: inherit;
@@ -527,7 +605,7 @@ body {
 }
 .key-field input {
   flex: 1;
-
+}
 /* #174: masked token list + show-once secret box on Settings. */
 .token-list {
   list-style: none;
@@ -555,7 +633,7 @@ body {
   border-radius: 6px;
   padding: 0.6rem 0.8rem;
   margin: 0.6rem 0;
- — settings-only, masked, never logged; legacy api_token migrates (#174))
+  /* settings-only, masked, never logged; legacy api_token migrates (#174) */
 }
 
 /* #170: Human/AI tab split on the issue detail. */
@@ -582,8 +660,8 @@ body {
 }
 /* #178: Projects page rows */
 .project-row { cursor: pointer; }
-.project-row .hint { color: var(--muted, #666); font-size: 0.85em; margin-left: 0.5em; }
-.project-badge { border: 1px solid var(--border, #ccc); border-radius: 3px; padding: 0 4px; font-size: 0.8em; text-transform: none; }
+.project-row .hint { color: var(--muted); font-size: 0.85em; margin-left: 0.5em; }
+.project-badge { border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; font-size: 0.8em; text-transform: none; }
 .project-block { margin-bottom: 1em; }
 
 /* ==========================================================================
@@ -635,16 +713,16 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
   font-weight: 600;
 }
-.btn-primary:hover { background: #0a56ad; filter: none; }
-.btn-danger { border-color: #b00020; color: #b00020; background: transparent; }
-.btn-danger:hover { background: #fdecea; }
-.btn-approve { border-color: #2c7a4b; color: #2c7a4b; background: transparent; }
-.btn-approve:hover { background: #eef8f3; }
-.btn-reject { border-color: #b00020; color: #b00020; background: transparent; }
-.btn-reject:hover { background: #fdecea; }
+.btn-primary:hover { background: var(--accent-hover); filter: none; }
+.btn-danger { border-color: var(--danger); color: var(--danger); background: transparent; }
+.btn-danger:hover { background: var(--danger-bg); }
+.btn-approve { border-color: var(--success); color: var(--success); background: transparent; }
+.btn-approve:hover { background: var(--success-bg); }
+.btn-reject { border-color: var(--danger); color: var(--danger); background: transparent; }
+.btn-reject:hover { background: var(--danger-bg); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn-ghost:hover { background: var(--bg); color: var(--text); }
 
@@ -679,9 +757,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .edit-result { min-height: 1.2em; }
 
 /* #189: agent test result + agent-run banner on the issue AI tab */
-.edit-result.ok { color: #1a7f37; }
-.edit-result.error-text, .agent-banner.error { color: #b00020; }
-.agent-banner.ok { color: #1a7f37; }
+.edit-result.ok { color: var(--success); }
+.edit-result.error-text, .agent-banner.error { color: var(--danger); }
+.agent-banner.ok { color: var(--success); }
 .agent-banner { border: 1px solid currentColor; border-radius: 4px; padding: 4px 8px; }
 
 /* #250: summary — muted second line in list rows, paragraph under the detail title */
@@ -719,4 +797,134 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .history-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 .history-row { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: baseline; font-size: 0.85rem; }
 .history-row code { font-family: ui-monospace, monospace; }
-.history-summary { color: var(--muted); }
+.history-summary { color: var(--muted); }/* ==========================================================================
+   #269 polish round — CSS-only: no markup/app.js changes, every id/class
+   that gui_review.rs pins is untouched, #239 mobile behavior preserved.
+   Later rules win at equal specificity; all colors come from the tokens.
+   ========================================================================== */
+
+/* Type scale + rhythm (12/14/16/20/24, body line-height 1.5). */
+body { font-size: var(--text-md); }
+.topbar h1 { font-size: var(--text-lg); }
+.view-title, .detail h2 { font-size: var(--text-lg); }
+.sidebar-heading { font-size: var(--text-xs); }
+/* Tabular numbers for ids and timestamps so columns align. */
+.issue-id, .rec-ts, .meta-item, .proposal-id, .token-list .rec-ts {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cards: border + soft shadow from the shadow scale. */
+.issue-row, .proposal-card, .settings-section, .detail, .body-card, .placeholder {
+  box-shadow: var(--shadow-card);
+}
+
+/* List rows: hover wash, keep the accent border cue. */
+.issue-row { transition: border-color 0.1s, background-color 0.1s, box-shadow 0.1s; }
+.issue-row:hover { background: var(--bg-subtle); box-shadow: var(--shadow-pop); }
+
+/* Status pill: tinted background per state + a status dot. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+}
+.status::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status-open, .status-done { background: var(--success-bg); }
+.status-in-progress { background: var(--accent-bg); }
+.status-review { background: var(--warn-bg); }
+.status-rejected { background: var(--danger-bg); }
+.status-closed { background: var(--bg-subtle); }
+
+/* Badges: subtle tinted backgrounds per kind. */
+.type-badge { background: var(--bg-subtle); border-radius: var(--radius-sm); }
+.type-feature { color: var(--accent-alt); border-color: var(--accent-alt); background: var(--accent-alt-bg); }
+.type-bug { color: var(--status-rejected); border-color: var(--status-rejected); background: var(--danger-bg); }
+.project-badge { background: var(--bg-subtle); border-radius: var(--radius-sm); }
+.badge-review { background: var(--badge-review-bg); color: var(--badge-review); border-radius: var(--radius-sm); }
+.last-touch { background: var(--bg-subtle); border-color: var(--border); color: var(--muted); }
+.last-touch-synced { border-color: var(--success); color: var(--success); background: var(--success-bg); }
+.last-touch-ai-proposal { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+
+/* Tabs: underline indicator instead of boxed tabs. */
+.tabs { gap: 0; }
+.tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  margin-bottom: -1px;
+  padding: var(--space-2) var(--space-3);
+}
+.tab:hover { color: var(--text); background: transparent; }
+.tab.active { border-bottom-color: var(--accent); background: transparent; }
+/* Sticky tab bar on the detail view. */
+.tabs { position: sticky; top: 0; background: var(--card); z-index: 2; }
+
+/* Buttons: token radius/padding, token focus ring, semantic variants. */
+.btn {
+  border-radius: var(--radius);
+  padding: 0.4rem 0.9rem;
+  transition: background-color 0.1s, border-color 0.1s, box-shadow 0.1s;
+}
+.btn:hover { background: var(--bg-subtle); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-approve { border-color: var(--success); color: var(--success); }
+.btn-approve:hover { background: var(--success-bg); }
+.btn-reject, .btn-danger { border-color: var(--danger); color: var(--danger); }
+.btn-reject:hover, .btn-danger:hover { background: var(--danger-bg); }
+.btn-ghost:hover { background: var(--bg-subtle); color: var(--text); }
+
+/* One focus ring everywhere (token), on top of the accent border on inputs. */
+a:focus-visible, button:focus-visible, summary:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+input[type="text"]:focus, input[type="password"]:focus, input[type="search"]:focus,
+input[type="number"]:focus, select:focus, textarea:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-color: var(--accent);
+}
+
+/* Error banner + result lines in semantic tokens. */
+.error { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }
+.edit-result.ok, .agent-banner.ok { color: var(--success); }
+.edit-result.error-text, .agent-banner.error { color: var(--danger); }
+
+/* Empty states: centered dashed card (the view's primary CTA sits in the
+   toolbar right above, e.g. "+ New issue"). */
+.placeholder {
+  text-align: center;
+  padding: var(--space-5);
+  border-radius: var(--radius);
+  border-style: dashed;
+}
+
+/* Proposal diffs: current = muted tint, proposed = green tint. */
+.proposal-diff .diff-row code {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+.proposal-diff .diff-row:first-child code { color: var(--muted); }
+.proposal-diff code.proposed {
+  color: var(--success);
+  background: var(--success-bg);
+  border: 1px solid var(--success);
+  font-weight: 600;
+}
+.proposal-card { border-radius: var(--radius-lg); }
+
+/* Detail view: readable body measure (~70ch, never wider than the column). */
+.body-card { max-width: min(70ch, 100%); border-radius: var(--radius-lg); }
