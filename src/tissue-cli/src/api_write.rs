@@ -337,14 +337,18 @@ pub fn edit_issue(repo: &Path, p: &EditIssue<'_>) -> Result<(), String> {
         };
         issue.set_release(rel, &now);
     }
-    issue
-        .write_if_unchanged(&path, &expected)
-        .map_err(|e| format!("edit: {e}"))?;
     let grepo = git::Repo::open(repo).map_err(|e| format!("opening git repo: {e}"))?;
     let actor = actor_from(actor_id);
-    grepo
-        .commit_all(&actor.author, &format!("edit {id} via api"))
-        .map_err(|e| format!("committing edit: {e}"))?;
+    // #242: hold the per-repo mutation lock across the whole write+commit so
+    // a concurrent `git add -A` can never stat a `.issue.md.tmp` mid-rename
+    // ("unable to stat ... No such file or directory" -> spurious HTTP 400).
+    grepo.mutate(|g: &git::Repo| -> Result<String, String> {
+        issue
+            .write_if_unchanged(&path, &expected)
+            .map_err(|e| format!("edit: {e}"))?;
+        g.commit_all_locked(&actor.author, &format!("edit {id} via api"))
+            .map_err(|e| format!("committing edit: {e}"))
+    })?;
     Ok(())
 }
 

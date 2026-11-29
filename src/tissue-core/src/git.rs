@@ -197,6 +197,27 @@ impl Repo {
         // #194: serialize add+commit per repo so concurrent writers cannot
         // interleave (a torn add would commit another handler's half-write).
         let _guard = self.mutation_lock.lock().unwrap();
+        self.commit_all_locked(author, message)
+    }
+
+    /// #242: run `f` while holding this repo's mutation lock. Use for
+    /// write+commit sequences that must be atomic: a concurrent `git add -A`
+    /// must never observe a temp file mid-rename (readdir lists
+    /// `.issue.md.tmp`, the writer renames it away, git then stats the
+    /// vanished path and dies with "unable to stat" — the flake behind
+    /// `serve_concurrent_writes_and_slow_client`).
+    pub fn mutate<T, E>(
+        &self,
+        f: impl FnOnce(&Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let _guard = self.mutation_lock.lock().unwrap();
+        f(self)
+    }
+
+    /// Stage everything and create exactly one commit. The caller must
+    /// already hold the mutation lock (via [`Repo::mutate`]); same #194
+    /// semantics as `commit_all`.
+    pub fn commit_all_locked(&self, author: &Author, message: &str) -> Result<String> {
         git(&self.root, &["add", "-A"])?;
         // #194: under concurrency another handler's `add -A` may have swept
         // up this change and committed it already — a clean tree after add

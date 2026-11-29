@@ -1424,6 +1424,17 @@ fn serve_concurrent_writes_and_slow_client() {
             "IAM-{n} intact"
         );
     }
+    // #242: the write+commit path holds the per-repo mutation lock, so no
+    // temp file may survive the storm — neither on disk nor swept into a
+    // commit by a racing `git add -A`.
+    let ls = repo.git(&["ls-files"]);
+    assert!(!ls.contains(".tmp"), "no .tmp file committed: {ls}");
+    for n in 1..=8 {
+        let tmp = repo
+            .root
+            .join(format!(".tissue/issues/IAM-{n}/.issue.md.tmp"));
+        assert!(!tmp.exists(), "IAM-{n} left a .issue.md.tmp behind");
+    }
     let _ = slow.shutdown(std::net::Shutdown::Both);
 }
 
