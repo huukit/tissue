@@ -1368,3 +1368,84 @@ fn mobile_layout_rules_239() {
         "desktop flex layout intact"
     );
 }
+
+/// #269: UI polish pins — token-only palette (no raw hex outside the :root
+/// and dark-:root blocks, comment-aware scan), CSS-only dark theme via
+/// prefers-color-scheme, focus ring + scales in use, status dot and CTA
+/// empty state shipped in app.js, 70ch body measure.
+#[test]
+fn ui_polish_269_pins() {
+    let repo = Scratch::new("polish-269");
+    let server = start_server(&repo);
+    let (status, css) = get(&server.addr, "/style.css");
+    assert!(status.contains("200"), "style.css: {status}");
+
+    // strip /* ... */ comments, then locate the two token blocks
+    let code_only = {
+        let mut res = String::new();
+        let mut rest = css.as_str();
+        loop {
+            match rest.find("/*") {
+                None => {
+                    res.push_str(rest);
+                    break;
+                }
+                Some(i) => {
+                    res.push_str(&rest[..i]);
+                    match rest[i..].find("*/") {
+                        None => break,
+                        Some(j) => rest = &rest[i + j + 2..],
+                    }
+                }
+            }
+        }
+        res
+    };
+    let i1 = code_only.find(":root {").expect("light :root");
+    let i1e = i1 + code_only[i1..].find("\n}\n").unwrap() + 3;
+    let dark_pos = code_only
+        .find("@media (prefers-color-scheme: dark)")
+        .expect("dark media query");
+    let i2 = dark_pos + code_only[dark_pos..].find(":root {").unwrap();
+    let i2e = i2 + code_only[i2..].find("\n}\n").unwrap() + 3;
+    // every hex color must live inside one of the two token blocks
+    let bytes = code_only.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            if (3..=8).contains(&(j - i - 1)) {
+                assert!(
+                    (i1..i1e).contains(&i) || (i2..i2e).contains(&i),
+                    "raw hex outside token blocks at {i}: {}",
+                    &code_only[i.saturating_sub(40)..(i + 10).min(code_only.len())]
+                );
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+
+    for needle in [
+        "prefers-color-scheme",
+        "--focus-ring",
+        "var(--focus-ring)",
+        "--shadow-card",
+        "--radius-lg",
+        "--text-xl",
+        "tabular-nums",
+        "min(70ch, 100%)",
+        "status-dot",
+        "inset 0 -2px 0 var(--accent)",
+    ] {
+        assert!(css.contains(needle), "style.css has {needle}");
+    }
+    let (status, js) = get(&server.addr, "/app.js");
+    assert!(status.contains("200"));
+    assert!(js.contains("status-dot"), "app.js emits the status dot");
+    assert!(js.contains("No issues yet"), "CTA empty state: {js}");
+}

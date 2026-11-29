@@ -291,6 +291,7 @@ function rowHtml(issue: IssueSummary): string {
     ${summaryLine}
     <span class="badge project-badge" title="project (id prefix)">${esc(projectOf(issue.id))}</span>
     ${typeBadgeHtml(issue)}
+    <span class="status-dot ${statusClass(issue.status)}" title="status: ${esc(issue.status)}"></span>
     <span class="status ${statusClass(issue.status)}">${esc(issue.status)}</span>
     ${lastTouchBadge(issue)}
     ${badgeHtml(issue.tags)}
@@ -678,7 +679,7 @@ function renderIssueList(): void {
   if (visible.length === 0) {
     el.innerHTML = `
     ${header}
-    <p class="placeholder">No issues found in this issue repo.</p>`;
+    <p class="placeholder">No issues yet — create the first one with the “+ New issue” button above.</p>`;
     document.getElementById("new-issue-btn")?.addEventListener("click", () => {
       const f = document.getElementById("new-issue-form");
       if (f) f.hidden = !f.hidden;

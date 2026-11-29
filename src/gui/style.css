@@ -928,3 +928,12 @@ input[type="number"]:focus, select:focus, textarea:focus {
 
 /* Detail view: readable body measure (~70ch, never wider than the column). */
 .body-card { max-width: min(70ch, 100%); border-radius: var(--radius-lg); }
+
+/* #269 (add-on): status dot in list rows + tab underline indicator — tokens only. */
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: var(--radius-pill); flex: 0 0 auto; }
+.status-dot.status-open { background: var(--status-open); }
+.status-dot.status-in-progress { background: var(--status-progress); }
+.status-dot.status-review { background: var(--status-review); }
+.status-dot.status-done { background: var(--status-done); }
+.status-dot.status-rejected, .status-dot.status-closed { background: var(--status-rejected); }
+.tab.active { box-shadow: inset 0 -2px 0 var(--accent); }
