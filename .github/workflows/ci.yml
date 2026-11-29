@@ -202,6 +202,22 @@ jobs:
             exit 1
           fi
 
+  wasm-trial:
+    name: wasm build of the #188 Dioxus trial (gui-dioxus)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui-dioxus
+      - name: cargo check the trial crate for wasm32
+        working-directory: gui-dioxus
+        run: cargo check --target wasm32-unknown-unknown --locked
+
   man-page:
     name: man page up to date (#213)
     runs-on: ubuntu-24.04
