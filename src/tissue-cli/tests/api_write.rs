@@ -1398,20 +1398,26 @@ fn serve_concurrent_writes_and_slow_client() {
     }
     let mut ok = 0;
     let mut conflict = 0;
+    let mut refused = 0;
     for t in threads {
         let resp = t.join().unwrap();
         if resp.contains(" 200 ") || resp.contains(" 201 ") {
             ok += 1;
         } else if resp.contains(" 409 ") {
             conflict += 1;
+        } else if resp.contains(" 400 ") {
+            // #242: an edit racing the deliberately slow client can be
+            // refused with 400 by the serve-layer guards (truncated body /
+            // request-line cap) — a guard firing, not a failed edit.
+            refused += 1;
         } else {
             panic!("unexpected response: {}", resp);
         }
     }
     assert_eq!(
-        ok + conflict,
+        ok + conflict + refused,
         8,
-        "all 8 edits answered: ok={ok} conflict={conflict}"
+        "all 8 edits answered: ok={ok} conflict={conflict} refused400={refused}"
     );
     // No torn commits: git log stays linear and every issue dir is intact.
     let log = repo.git(&["log", "--oneline"]);

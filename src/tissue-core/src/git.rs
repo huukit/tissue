@@ -218,11 +218,19 @@ impl Repo {
     /// already hold the mutation lock (via [`Repo::mutate`]); same #194
     /// semantics as `commit_all`.
     pub fn commit_all_locked(&self, author: &Author, message: &str) -> Result<String> {
-        git(&self.root, &["add", "-A"])?;
-        // #194: under concurrency another handler's `add -A` may have swept
-        // up this change and committed it already — a clean tree after add
-        // means "already committed", not an error.
-        let status = git(&self.root, &["status", "--porcelain"])?;
+        // #242: stage everything EXCEPT in-flight temp files. Writers outside
+        // the mutation lock (CLI, core stream appends) can rename their
+        // `.foo.tmp` away mid-scan, and a plain `git add -A` then dies with
+        // "unable to stat" — excluding tmp pathspecs removes the race at the
+        // git level for every writer. Each writer renames its own tmp to the
+        // real name before committing, so nothing staged is lost.
+        git(&self.root, &["add", "-A", "--", ".", ":(exclude)**/*.tmp"])?;
+        // #194/#242: the "already committed" check must ignore untracked
+        // leftovers (e.g. a tmp from a crashed writer) — never staged anyway.
+        let status = git(
+            &self.root,
+            &["status", "--porcelain", "--untracked-files=no"],
+        )?;
         if status.trim().is_empty() {
             return self.head_short();
         }
@@ -446,6 +454,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let repo = Repo::init(&dir).unwrap();
         (dir, repo)
+    }
+
+    #[test]
+    fn commit_all_never_stages_tmp_files_242() {
+        // #242: a leftover/in-flight `.tmp` from a concurrent (or crashed)
+        // writer must not break `git add` ("unable to stat") and must not be
+        // committed.
+        let (dir, repo) = temp_repo("tmp-242");
+        let sub = dir.join("work");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("a.txt"), "a").unwrap();
+        std::fs::write(sub.join(".a.txt.tmp"), "partial").unwrap();
+        let author = Author {
+            name: "t".into(),
+            email: "t@localhost".into(),
+        };
+        let sha = repo.commit_all(&author, "add a").unwrap();
+        assert!(!sha.is_empty());
+        let tracked = git(&dir, &["ls-files"]).unwrap();
+        assert!(
+            tracked.contains("work/a.txt"),
+            "real file committed: {tracked}"
+        );
+        assert!(!tracked.contains(".tmp"), "tmp excluded: {tracked}");
+        // the already-committed check ignores the untracked tmp leftover
+        let status = git(&dir, &["status", "--porcelain", "--untracked-files=no"]).unwrap();
+        assert!(
+            status.trim().is_empty(),
+            "tree clean of tracked changes: {status}"
+        );
+        // second commit_all with no tracked changes = no new commit
+        let sha2 = repo.commit_all(&author, "nothing").unwrap();
+        assert_eq!(sha, sha2, "already-committed path returns HEAD");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
