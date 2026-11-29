@@ -46,6 +46,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src
+      - name: "Man-page guard: docs/man/tissue.1 must match a fresh render (#243)"
+        working-directory: src
+        shell: bash
+        run: |
+          cargo run -q -p tissue-cli --example gen-man --locked
+          cd "$(git rev-parse --show-toplevel)"
+          if ! git diff --exit-code -- docs/man/; then
+            echo "::error::docs/man/tissue.1 is stale for this tag — regenerate with \`cargo run -p tissue-cli --example gen-man\` (from src/), commit, and re-tag (#243)"
+            exit 1
+          fi
+          echo "OK: docs/man/tissue.1 matches a fresh render of the clap definition"
       - name: Build release binary
         working-directory: src
         run: cargo build --release --target ${{ matrix.target }}
