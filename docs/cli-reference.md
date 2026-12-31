@@ -382,11 +382,14 @@ only in `.tissue/config.yml` (`tokens:` block) — never plaintext.
 tissue token issue --label human:tuomas   # prints the secret once; one commit
 tissue token list                          # id, label, created; never the secret
 tissue token revoke tok-01                 # revoked tokens fail closed (401)
+tissue token rotate [--label rotated]     # #282: migrate a legacy plaintext api_token: line to hash-only, then issue a fresh secret (printed once)
 ```
 
 The `TISSUE_API_TOKEN` env var remains as a bootstrap/override and takes
 precedence; a legacy plaintext `api_token:` config line still works but is
-reported by `token list` as a migration item. See
+reported by `token list` as a migration item — `tissue serve` warns at
+startup while one remains, and `deploy/exposure-preflight.sh` refuses
+internet exposure until it is rotated away (#282, #278). See
 [API tokens](#api-tokens-159) below for the full resolution order.
 
 ---
@@ -490,6 +493,7 @@ listed, and revoked with `tissue token`:
 tissue token issue --label human:tuomas    # prints the secret ONCE
 tissue token list                           # id, label, created — never the secret
 tissue token revoke tok-01                  # fails closed immediately
+tissue token rotate                          # #282: legacy plaintext -> hash-only + new secret (pre-exposure)
 ```
 
 Managed tokens are stored in `.tissue/config.yml` under `tokens:` as

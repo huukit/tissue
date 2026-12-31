@@ -80,6 +80,69 @@ def main() -> None:
           and 'sysctl "$service_action" tissue.service' in utext,
           "#271: stale inactive services are started and active services restarted")
 
+    # --- exposure-preflight.sh (#282: pre-exposure gate for #277) ---
+    import shutil
+    import tempfile
+
+    pf = REPO / "deploy" / "exposure-preflight.sh"
+    check(pf.is_file(), "deploy/exposure-preflight.sh exists")
+    r = subprocess.run(["bash", "-n", str(pf)], capture_output=True, text=True)
+    check(r.returncode == 0, f"preflight bash -n clean ({r.stderr.strip() or 'no output'})")
+    if shutil.which("shellcheck"):
+        r = subprocess.run(["shellcheck", str(pf)], capture_output=True, text=True)
+        check(r.returncode == 0,
+              f"preflight shellcheck clean ({(r.stdout + r.stderr).strip() or 'no output'})")
+    else:
+        print("ok: shellcheck not installed locally (CI deploy job runs shellcheck deploy/*.sh)")
+
+    def run_preflight(repo_dir: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(pf), str(repo_dir)], capture_output=True, text=True)
+
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "demo"
+        (repo / ".tissue").mkdir(parents=True)
+        (repo / ".gitignore").write_text(".tissue/secrets.yml\n**/*.tmp\n")
+        good_config = (
+            "project: demo\ntokens:\n  - id: tok-01\n    label: human\n"
+            "    sha256: abc123\n    created: now\n"
+        )
+
+        # (a) legacy plaintext api_token -> DENY with rotate remediation
+        (repo / ".tissue" / "config.yml").write_text('project: demo\napi_token: "plain-secret"\n')
+        r = run_preflight(repo)
+        check(r.returncode == 1 and "api_token" in r.stderr and "token rotate" in r.stderr,
+              "#282: legacy plaintext api_token: denied with 'tissue token rotate' remediation")
+        # hash-only tokens: -> OK
+        (repo / ".tissue" / "config.yml").write_text(good_config)
+        r = run_preflight(repo)
+        check(r.returncode == 0, f"#282: hash-only tokens: entries pass ({r.stderr.strip()})")
+
+        # (b) gitignore coverage
+        (repo / ".gitignore").write_text("src/target/\n")
+        r = run_preflight(repo)
+        check(r.returncode == 1 and "secrets.yml" in r.stderr,
+              "#282: missing .tissue/secrets.yml gitignore entry denied")
+        (repo / ".gitignore").write_text(".tissue/secrets.yml\n")
+        r = run_preflight(repo)
+        check(r.returncode == 1 and ".tmp" in r.stderr,
+              "#282: missing **/*.tmp gitignore entry denied")
+        (repo / ".gitignore").write_text(".tissue/secrets.yml\n**/*.tmp\n")
+
+        # (c) accounts.yml (#276 forward-compat): argon2 only
+        (repo / ".tissue" / "accounts.yml").write_text(
+            "accounts:\n  - user: tuomas\n    password: plainpw\n")
+        r = run_preflight(repo)
+        check(r.returncode == 1 and "argon2" in r.stderr,
+              "#282: non-argon2 accounts.yml password denied")
+        (repo / ".tissue" / "accounts.yml").write_text(
+            "accounts:\n  - user: tuomas\n    password: $argon2id$v=19$m=65536,t=3,p=4$xyz\n")
+        r = run_preflight(repo)
+        check(r.returncode == 0, f"#282: argon2 accounts pass ({r.stderr.strip()})")
+
+        # usage / bad dir -> exit 2
+        r = subprocess.run(["bash", str(pf), "/nonexistent-dir-xyz"], capture_output=True, text=True)
+        check(r.returncode == 2, "#282: preflight exits 2 on a non-directory argument")
+
     print("ALL DEPLOY-INSTALL TESTS PASSED")
 
 

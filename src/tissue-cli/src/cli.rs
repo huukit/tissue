@@ -205,8 +205,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: ProjectCommands,
     },
-    /// API token subcommands: issue / list / revoke (#159). Secrets are
-    /// stored as SHA-256 hashes only — the plaintext is printed once.
+    /// API token subcommands: issue / list / revoke / rotate (#159, #282).
+    /// Secrets are stored as SHA-256 hashes only — the plaintext is printed once.
     Token {
         #[command(subcommand)]
         command: TokenCommands,
@@ -267,6 +267,14 @@ pub enum TokenCommands {
     Revoke {
         /// Token id printed by `tissue token list` (e.g. `tok-01`).
         id: String,
+    },
+    /// Rotate tokens (#282): migrate a legacy plaintext `api_token:` line
+    /// to hash-only storage (one commit), then issue a fresh token whose
+    /// secret is printed once. Run this before internet exposure.
+    Rotate {
+        /// Label for the new token.
+        #[arg(long, value_name = "LABEL", default_value = "rotated")]
+        label: String,
     },
 }
 

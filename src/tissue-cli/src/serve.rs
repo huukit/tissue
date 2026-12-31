@@ -123,6 +123,14 @@ pub fn serve(
             "note: no API token configured (tissue token issue, or TISSUE_API_TOKEN env) — the GUI and agent write API are read-only until one is set"
         );
     }
+    // #282: a legacy plaintext `api_token:` line in the git-tracked config is a
+    // pre-exposure finding (#278) — warn at startup; the preflight gate
+    // (deploy/exposure-preflight.sh) refuses exposure while it remains.
+    if tissue_core::tokens::legacy_plaintext_token(&repo).is_some() {
+        eprintln!(
+            "warning: legacy plaintext `api_token:` in .tissue/config.yml — run `tissue token rotate` to migrate to hash-only storage before exposing this instance"
+        );
+    }
     println!(
         "tissue viewer (read-only) on http://{addr}/ — repo: {}{}",
         repo.display(),

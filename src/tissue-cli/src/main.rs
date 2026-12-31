@@ -271,8 +271,12 @@ fn token_cmd(repo: &Path, command: TokenCommands) -> Result<(), String> {
     let grepo = git::Repo::open(repo).map_err(|e| format!("opening git repo: {e}"))?;
     let store = tissue_core::tokens::TokenStore::new(grepo);
     // #174: a legacy plaintext `api_token:` line is migrated to hash-only
-    // storage (one commit) on the first `token list` / `token issue`.
-    let migrate = matches!(command, TokenCommands::List | TokenCommands::Issue { .. });
+    // storage (one commit) on the first `token list` / `token issue` /
+    // `token rotate`.
+    let migrate = matches!(
+        command,
+        TokenCommands::List | TokenCommands::Issue { .. } | TokenCommands::Rotate { .. }
+    );
     if migrate {
         match store.migrate_legacy(&tissue_author(), &now_utc()) {
             Ok(true) => println!("migrated legacy plaintext `api_token:` line to a hash-only `tokens:` entry (one commit; the plaintext stays in git history — rotate if that matters)"),
@@ -318,6 +322,22 @@ fn token_cmd(repo: &Path, command: TokenCommands) -> Result<(), String> {
                 "revoked {} ({}) — it now fails closed",
                 removed.id, removed.label
             );
+            Ok(())
+        }
+        TokenCommands::Rotate { label } => {
+            // #282: any legacy plaintext `api_token:` was migrated to a
+            // hash-only entry above; now issue a fresh secret, printed once.
+            let (secret, id) = store
+                .issue(&label, &tissue_author(), &now_utc())
+                .map_err(|e| e.to_string())?;
+            println!("rotated: issued {id} ({label})");
+            println!("token: {secret}");
+            println!("stored as sha256 only in .tissue/config.yml — this is the only time the secret is shown");
+            if store.has_legacy_plaintext_token() {
+                eprintln!("warning: legacy plaintext `api_token:` still in config.yml — remove the line manually");
+            } else {
+                println!("no legacy plaintext `api_token:` line remains; revoke old tokens with `tissue token revoke` (a migrated plaintext may persist in git history)");
+            }
             Ok(())
         }
     }

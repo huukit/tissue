@@ -426,6 +426,53 @@ fn serve_warns_when_no_api_token_configured() {
     );
 }
 
+/// #282: a legacy plaintext `api_token:` line in the git-tracked config is a
+/// pre-exposure finding (#278) — serve must warn at startup and point at
+/// `tissue token rotate`; reads keep working.
+#[test]
+fn serve_warns_on_legacy_plaintext_token() {
+    let scratch = Scratch::new("legacy-warn");
+    let config = scratch.root.join(".tissue/config.yml");
+    let content = std::fs::read_to_string(&config).expect("config.yml exists after init");
+    std::fs::write(&config, format!("{content}api_token: \"legacy-secret\"\n"))
+        .expect("write config");
+    scratch.git(&["add", "-A"]);
+    scratch.git(&["commit", "-m", "test: set legacy api token"]);
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("reserve port");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let exe: PathBuf = env!("CARGO_BIN_EXE_tissue").into();
+    let mut cmd = Command::new(&exe);
+    cmd.args(["serve", "--port", &port.to_string()])
+        .current_dir(&scratch.root)
+        .env_remove("TISSUE_API_TOKEN")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = common::spawn(&mut cmd).expect("spawn tissue serve");
+    for _ in 0..100 {
+        if TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(50)).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (status, body) = get(&addr, "/api/issues");
+    assert!(status.contains("200"), "reads still work: {status} body {body}");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    child.kill_group();
+    let out = child.wait_with_output().expect("wait");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        err.contains("legacy plaintext `api_token:`"),
+        "legacy warning on stderr: {err}"
+    );
+    assert!(
+        err.contains("tissue token rotate"),
+        "warning points at rotate: {err}"
+    );
+}
+
 #[test]
 fn serve_rejects_path_traversal() {
     let scratch = Scratch::new("traversal");

@@ -964,6 +964,49 @@ fn managed_tokens_issue_use_revoke() {
     );
 }
 
+/// #282: `tissue token rotate` migrates a legacy plaintext `api_token:` line
+/// to a hash-only entry (one commit) and issues a fresh secret printed once.
+#[test]
+fn token_rotate_migrates_legacy_and_issues_new() {
+    let repo = Scratch::new("token-rotate-282");
+    repo.set_token("legacy-plain-secret");
+    let config = repo.root.join(".tissue/config.yml");
+    assert!(std::fs::read_to_string(&config).unwrap().contains("legacy-plain-secret"));
+
+    let out = repo.tissue(&["token", "rotate", "--label", "rotated"]);
+    assert!(out.status.success(), "token rotate failed: {out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let secret = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("token: "))
+        .expect("new secret printed once")
+        .trim()
+        .to_string();
+    assert_eq!(secret.len(), 43);
+    assert!(stdout.contains("rotated"), "{stdout}");
+
+    // The plaintext line is gone; only hashes remain in the tracked config.
+    let config_text = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        !config_text.contains("legacy-plain-secret"),
+        "plaintext still in config.yml: {config_text}"
+    );
+    assert!(
+        !config_text
+            .lines()
+            .any(|l| l.trim_start().starts_with("api_token:")),
+        "api_token: line still present: {config_text}"
+    );
+    // The migrated legacy secret resolves (hash stored), and the new secret
+    // does not appear anywhere at rest.
+    assert!(config_text.contains(&sha256_of("legacy-plain-secret")));
+    assert!(!config_text.contains(&secret));
+    let list = repo.tissue(&["token", "list"]);
+    let list = String::from_utf8_lossy(&list.stdout).into_owned();
+    assert!(list.contains("rotated") && list.contains("legacy"), "{list}");
+    assert!(!list.contains(&secret), "list leaks new secret: {list}");
+}
+
 /// SHA-256 hex of a string, via the system tool (tests may shell out).
 fn sha256_of(s: &str) -> String {
     let mut cmd = std::process::Command::new("sha256sum");
