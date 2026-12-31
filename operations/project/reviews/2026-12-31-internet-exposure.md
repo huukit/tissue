@@ -95,3 +95,20 @@ proxy), drop/gate `repo_path`.
 - Tester verdict on #278: FAIL (interim) — posted on the issue.
 
 Refs #278, Refs #277, Refs #276, Refs #275, Refs #279, Refs #280, Refs #281, Refs #282, Refs #283, Refs #232
+
+## Addendum — re-audit on the #276 accounts head (`3dff0ec`, PR #291), 2026-12-31 ~18:50Z
+
+Re-ran the #278 checklist against the accounts implementation. Result: **PASS, zero high/critical open.**
+
+- Sessions: 256-bit ids from /dev/urandom, **SHA-256-only at rest** (`.tissue/sessions.yml`), constant-time CSRF compare (`constant_time_eq`), per-session CSRF token cap, idle + absolute expiry with pruning, concurrent-session cap, logout/revoke (`accounts.rs`).
+- Passwords: argon2id, random 16-byte salt, dummy-verify on unknown user/invalid input (no enumeration, timing-equalized); password policy (non-empty, ≤1024 B, no control chars).
+- Cookie: `HttpOnly; Secure; SameSite=Strict; Max-Age=86400` (`serve.rs` `session_cookie`).
+- CSRF: required on **every non-GET** (`x-csrf-token` header, hashed per session).
+- Login: `(IP, username)` lockout via the #280 limiter → 429 + Retry-After, reset on success, audit events (`login_ok/login_failure/login_lockout`), generic 401.
+- **Reads now require session-or-bearer** (`require_read_access`) — the tokenless-reads design gap from the interim FAIL is closed. `/api/login`, `/api/logout`, `/api/meta` remain public.
+- Secrets hygiene: `.tissue/accounts.yml`, `.tissue/sessions.yml`, `.tissue/secrets.yml`, `**/*.tmp` all gitignore-enforced (writes refused if missing); `deploy/exposure-preflight.sh` denies exposure with non-argon2id password entries or tracked secret files.
+- New deps (argon2 & co.) pass `cargo audit` on the PR head (CI run 52987276339).
+- Local: accounts tests 4/4 (core) + 5/5 (cli) + serve 17/17 on `3dff0ec`.
+- LOW note: `Secure` cookie over plain-HTTP loopback dev relies on browsers treating localhost/127.0.0.1 as trustworthy — fine in practice; documented here.
+
+Gate for #277: with #291 merged and main green, the pre-exposure review stands at **zero high/critical open**. Refs #278, #276, #291
