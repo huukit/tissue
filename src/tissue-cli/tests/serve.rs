@@ -458,7 +458,10 @@ fn serve_warns_on_legacy_plaintext_token() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let (status, body) = get(&addr, "/api/issues");
-    assert!(status.contains("200"), "reads still work: {status} body {body}");
+    assert!(
+        status.contains("200"),
+        "reads still work: {status} body {body}"
+    );
     std::thread::sleep(std::time::Duration::from_millis(100));
     child.kill_group();
     let out = child.wait_with_output().expect("wait");

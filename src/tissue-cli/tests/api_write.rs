@@ -971,7 +971,9 @@ fn token_rotate_migrates_legacy_and_issues_new() {
     let repo = Scratch::new("token-rotate-282");
     repo.set_token("legacy-plain-secret");
     let config = repo.root.join(".tissue/config.yml");
-    assert!(std::fs::read_to_string(&config).unwrap().contains("legacy-plain-secret"));
+    assert!(std::fs::read_to_string(&config)
+        .unwrap()
+        .contains("legacy-plain-secret"));
 
     let out = repo.tissue(&["token", "rotate", "--label", "rotated"]);
     assert!(out.status.success(), "token rotate failed: {out:?}");
@@ -1003,7 +1005,10 @@ fn token_rotate_migrates_legacy_and_issues_new() {
     assert!(!config_text.contains(&secret));
     let list = repo.tissue(&["token", "list"]);
     let list = String::from_utf8_lossy(&list.stdout).into_owned();
-    assert!(list.contains("rotated") && list.contains("legacy"), "{list}");
+    assert!(
+        list.contains("rotated") && list.contains("legacy"),
+        "{list}"
+    );
     assert!(!list.contains(&secret), "list leaks new secret: {list}");
 }
 
