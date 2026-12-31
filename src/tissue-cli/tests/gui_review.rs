@@ -832,8 +832,7 @@ fn footer_links_release_and_license() {
 
 /// #200: the Settings view is restructured into three bordered sections —
 /// Agent connection, API tokens, About — in that order, with the token entry
-/// field inside the API tokens section, and /api/meta carries repo_path for
-/// the About section.
+/// field inside the API tokens section.
 #[test]
 fn settings_page_has_three_sections() {
     let repo = Scratch::new("settings-sections-200");
@@ -859,11 +858,12 @@ fn settings_page_has_three_sections() {
     let about = tail.find("id=\"section-about\"").expect("about section");
     assert!(call < about, "token bar rendered inside the tokens section");
     assert!(js.contains("id=\"about-meta\""), "about meta container");
-    // #200: /api/meta carries repo_path for the About section.
+    assert!(!js.contains("Issue repo"), "About repo row removed: {js}");
+    assert!(!js.contains("repo_path"), "GUI repo_path removed: {js}");
     let (status, body) = get(&server.addr, "/api/meta");
     assert!(
-        status.contains("200") && body.contains("repo_path"),
-        "meta repo_path: {status} {body}"
+        status.contains("200") && !body.contains("repo_path"),
+        "meta repo_path omitted: {status} {body}"
     );
 }
 

@@ -968,7 +968,7 @@ async function renderReleaseDetail(id) {
  * field is write-only and only ever used to print a one-time hint for
  * `.tissue/secrets.yml` / env — the API stores just the `api_key_ref`. */
 async function renderSettings() {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _o, _p, _q, _r, _s, _t, _u, _v;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _o, _p, _q, _r, _s, _t, _u;
     const el = app();
     if (!el)
         return;
@@ -1108,7 +1108,7 @@ async function renderSettings() {
         String((_g = agent === null || agent === void 0 ? void 0 : agent.timeout_sec) !== null && _g !== void 0 ? _g : 120);
     document.getElementById("cfg-remote").value = (_h = cfg.remote) !== null && _h !== void 0 ? _h : "";
     document.getElementById("cfg-view").textContent = JSON.stringify(cfg, null, 2);
-    // #200: About section — product metadata from /api/meta (#143) + repo path.
+    // #200: About section — product metadata from /api/meta (#143).
     const about = document.getElementById("about-meta");
     if (about) {
         try {
@@ -1121,12 +1121,11 @@ async function renderSettings() {
         <dt>API</dt><dd>${esc(meta.api_version)}</dd>
         <dt>License</dt><dd>${lic}</dd>
         <dt>Build</dt><dd>${esc((_k = (_j = meta.build) === null || _j === void 0 ? void 0 : _j.target) !== null && _k !== void 0 ? _k : "?")} (${esc((_o = (_l = meta.build) === null || _l === void 0 ? void 0 : _l.profile) !== null && _o !== void 0 ? _o : "release")})</dd>
-        <dt>Issue repo</dt><dd><code>${esc((_p = meta.repo_path) !== null && _p !== void 0 ? _p : "")}</code></dd>
         <dt>Docs</dt><dd><a href="https://github.com/huukit/tissue/tree/main/docs" rel="noopener noreferrer" target="_blank">docs/</a>
           · <a href="https://github.com/huukit/tissue" rel="noopener noreferrer" target="_blank">github.com/huukit/tissue</a></dd>
       </dl>`;
         }
-        catch (_w) {
+        catch (_v) {
             about.textContent = "metadata unavailable";
         }
     }
@@ -1140,9 +1139,9 @@ async function renderSettings() {
             http.hidden = m !== "http";
     };
     syncModeSections();
-    (_q = document.getElementById("cfg-agent-mode")) === null || _q === void 0 ? void 0 : _q.addEventListener("change", syncModeSections);
+    (_p = document.getElementById("cfg-agent-mode")) === null || _p === void 0 ? void 0 : _p.addEventListener("change", syncModeSections);
     // #189: "Test connection" probes the configured agent via POST /api/agent/test.
-    (_r = document.getElementById("agent-test-btn")) === null || _r === void 0 ? void 0 : _r.addEventListener("click", async () => {
+    (_q = document.getElementById("agent-test-btn")) === null || _q === void 0 ? void 0 : _q.addEventListener("click", async () => {
         var _a, _b, _c, _d, _e;
         const result = document.getElementById("agent-test-result");
         if (!result)
@@ -1169,14 +1168,14 @@ async function renderSettings() {
         }
     });
     const keyInput = document.getElementById("cfg-agent-key");
-    (_s = document.getElementById("cfg-agent-key-toggle")) === null || _s === void 0 ? void 0 : _s.addEventListener("click", (ev) => {
+    (_r = document.getElementById("cfg-agent-key-toggle")) === null || _r === void 0 ? void 0 : _r.addEventListener("click", (ev) => {
         if (!keyInput)
             return;
         const show = keyInput.type === "password";
         keyInput.type = show ? "text" : "password";
         ev.target.textContent = show ? "Hide" : "Show";
     });
-    (_t = document.getElementById("cfg-save")) === null || _t === void 0 ? void 0 : _t.addEventListener("click", async () => {
+    (_s = document.getElementById("cfg-save")) === null || _s === void 0 ? void 0 : _s.addEventListener("click", async () => {
         var _a;
         const result = document.getElementById("cfg-result");
         if (!result)
@@ -1243,7 +1242,7 @@ async function renderSettings() {
         }
     });
     await renderTokensSection();
-    (_u = document.getElementById("token-issue")) === null || _u === void 0 ? void 0 : _u.addEventListener("click", async () => {
+    (_t = document.getElementById("token-issue")) === null || _t === void 0 ? void 0 : _t.addEventListener("click", async () => {
         const result = document.getElementById("token-result");
         const labelEl = document.getElementById("token-label");
         if (!result || !labelEl)
@@ -1278,7 +1277,7 @@ async function renderSettings() {
                 : msg;
         }
     });
-    (_v = document.getElementById("token-copy")) === null || _v === void 0 ? void 0 : _v.addEventListener("click", () => {
+    (_u = document.getElementById("token-copy")) === null || _u === void 0 ? void 0 : _u.addEventListener("click", () => {
         var _a;
         const secretEl = document.getElementById("token-secret");
         if (!secretEl)

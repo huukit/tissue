@@ -128,7 +128,6 @@ interface MetaInfo {
   license: string;
   license_url?: string;
   build?: { target?: string; profile?: string };
-  repo_path?: string;
 }
 
 /** #135/#175/#178: one entry of GET /api/projects. */
@@ -1246,7 +1245,7 @@ async function renderSettings(): Promise<void> {
     String(agent?.timeout_sec ?? 120);
   (document.getElementById("cfg-remote") as HTMLInputElement).value = cfg.remote ?? "";
   document.getElementById("cfg-view")!.textContent = JSON.stringify(cfg, null, 2);
-  // #200: About section — product metadata from /api/meta (#143) + repo path.
+  // #200: About section — product metadata from /api/meta (#143).
   const about = document.getElementById("about-meta");
   if (about) {
     try {
@@ -1259,7 +1258,6 @@ async function renderSettings(): Promise<void> {
         <dt>API</dt><dd>${esc(meta.api_version)}</dd>
         <dt>License</dt><dd>${lic}</dd>
         <dt>Build</dt><dd>${esc(meta.build?.target ?? "?")} (${esc(meta.build?.profile ?? "release")})</dd>
-        <dt>Issue repo</dt><dd><code>${esc(meta.repo_path ?? "")}</code></dd>
         <dt>Docs</dt><dd><a href="https://github.com/huukit/tissue/tree/main/docs" rel="noopener noreferrer" target="_blank">docs/</a>
           · <a href="https://github.com/huukit/tissue" rel="noopener noreferrer" target="_blank">github.com/huukit/tissue</a></dd>
       </dl>`;

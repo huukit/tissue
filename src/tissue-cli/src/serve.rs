@@ -468,7 +468,7 @@ fn api_route(
     }
     // #143: product/version/license/API-version metadata (tokenless read).
     if rest == "meta" {
-        return api_meta(stream, repo);
+        return api_meta(stream);
     }
     if rest == "releases" {
         return api_releases(stream, repo);
@@ -481,18 +481,16 @@ fn api_route(
 
 /// GET /api/meta (#143): product metadata — tokenless read like every GET.
 /// Shape: {"product":"tissue","version":"…","api_version":"v1",
-/// "license":"GPL-3.0-only","license_url":"…","build":{"target":"…","profile":"release"},
-/// "repo_path":"…"}. `repo_path` is the issue repo this server exposes — the
-/// server is loopback-only, and #200 shows it in the GUI About section.
-fn api_meta(stream: &mut TcpStream, repo: &Path) -> Result<(), String> {
+/// "license":"GPL-3.0-only","license_url":"…","build":{"target":"…","profile":"release"}}.
+/// Absolute filesystem paths are never returned (#283).
+fn api_meta(stream: &mut TcpStream) -> Result<(), String> {
     let body = format!(
-        "{{\"product\":\"tissue\",\"version\":{},\"api_version\":{},\"license\":{},\"license_url\":{},\"build\":{{\"target\":{},\"profile\":\"release\"}},\"repo_path\":{}}}",
+        "{{\"product\":\"tissue\",\"version\":{},\"api_version\":{},\"license\":{},\"license_url\":{},\"build\":{{\"target\":{},\"profile\":\"release\"}}}}",
         json_str(tissue_core::VERSION),
         json_str(tissue_core::API_VERSION),
         json_str(tissue_core::LICENSE),
         json_str("https://github.com/huukit/tissue/blob/main/LICENSE"),
         json_str(tissue_core::BUILD_TARGET),
-        json_str(&repo.display().to_string()),
     );
     respond_json(stream, 200, &body)
 }
@@ -1828,6 +1826,12 @@ fn static_route(stream: &mut TcpStream, path: &str, gui_root: &Path) -> Result<(
     write_response(stream, 200, ctype, bytes, "")
 }
 
+const SECURITY_HEADERS: &str = concat!(
+    "Content-Security-Policy: default-src 'self'\r\n",
+    "X-Frame-Options: DENY\r\n",
+    "X-Content-Type-Options: nosniff\r\n"
+);
+
 fn write_response(
     stream: &mut TcpStream,
     status: u16,
@@ -1852,7 +1856,7 @@ fn write_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n{SECURITY_HEADERS}{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream

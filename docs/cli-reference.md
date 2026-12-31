@@ -368,8 +368,11 @@ Set `TISSUE_LOGIN_MAX_FAILURES` and `TISSUE_LOGIN_WINDOW_SECS` to positive
 integers to override those failure-limit defaults. Failures and lockouts are
 audit-logged to stderr without token material (#280).
 
-All `/api/*` responses, including errors and `429` responses, include
-`Cache-Control: no-store` (#281). Static GUI responses are unchanged.
+All responses include `Content-Security-Policy: default-src 'self'`,
+`X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff` (#283). All
+`/api/*` responses, including errors and `429` responses, include
+`Cache-Control: no-store`; static GUI responses do not add `Cache-Control`
+(#281).
 
 ---
 
@@ -459,8 +462,10 @@ already-cut release fails. Commits: exactly one, `release cut <ID>`.
  "build": {"target": "x86_64-unknown-linux-musl", "profile": "release"}}
 ```
 
-`version` is the workspace version (the release workflow's tag guard keeps
-tag == version, #88); `build.target` is the compile-time target triple.
+Absolute filesystem paths, including the former `repo_path` field, are never
+returned (#283). `version` is the workspace version (the release workflow's
+tag guard keeps tag == version, #88); `build.target` is the compile-time
+target triple.
 `api_version` is a constant (`v1`) bumped **only on breaking changes** to
 the `/api/*` contract — clients should check it before relying on the API.
 The GUI footer shows `tissue v<version> · API <api_version> · <license>`

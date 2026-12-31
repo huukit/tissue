@@ -520,10 +520,9 @@ fn serve_meta_endpoint_and_footer_version() {
     assert!(v["license_url"].as_str().unwrap().contains("LICENSE"));
     assert!(v["build"]["target"].as_str().unwrap().contains("linux"));
     assert_eq!(v["build"]["profile"], "release");
-    // #200: About section shows the issue repo path.
     assert!(
-        !v["repo_path"].as_str().unwrap().is_empty(),
-        "repo_path present: {body}"
+        v.get("repo_path").is_none(),
+        "#283: repo_path must be omitted: {body}"
     );
 
     // The served index.html footer has the compiled-in version baked in
@@ -827,4 +826,30 @@ fn api_no_store_and_static_unchanged_281() {
     );
     assert!(status.contains("405"), "{status}");
     assert!(!headers.contains("Cache-Control:"), "{headers}");
+}
+
+#[test]
+fn security_headers_cover_api_and_static_283() {
+    let scratch = Scratch::new("security-headers-283");
+    let server = start_server(&scratch);
+    let addr = server.addr;
+
+    for (request, expected) in [
+        ("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", "200"),
+        ("GET /app.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", "200"),
+        ("GET /style.css HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", "200"),
+        ("GET /api/meta HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", "200"),
+        ("GET /api/NOPE HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", "404"),
+        ("POST /index.html HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "405"),
+    ] {
+        let (status, headers, _) = http(&addr, request);
+        assert!(status.contains(expected), "{request}: {status}");
+        for header in [
+            "Content-Security-Policy: default-src 'self'\r\n",
+            "X-Frame-Options: DENY\r\n",
+            "X-Content-Type-Options: nosniff\r\n",
+        ] {
+            assert!(headers.contains(header), "{request}: missing {header}: {headers}");
+        }
+    }
 }
