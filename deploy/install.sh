@@ -130,14 +130,13 @@ else
 fi
 
 # --- 6. let the upgrade user control the viewer service (#132) ---------------
-if [ ! -f /etc/sudoers.d/tissue ]; then
-  printf '%s\n' \
-    # #271: daemon-reload too — the upgrade script refreshes unit files as tissue
-    'tissue ALL=(root) NOPASSWD: /usr/bin/systemctl restart tissue.service, /usr/bin/systemctl is-active tissue.service, /usr/bin/systemctl stop tissue.service, /usr/bin/systemctl start tissue.service, /usr/bin/systemctl daemon-reload' \
-    > /etc/sudoers.d/tissue
-  chmod 0440 /etc/sudoers.d/tissue
+# #271: daemon-reload too — the upgrade script refreshes unit files as tissue
+SUDOERS_RULE='tissue ALL=(root) NOPASSWD: /usr/bin/systemctl restart tissue.service, /usr/bin/systemctl is-active tissue.service, /usr/bin/systemctl stop tissue.service, /usr/bin/systemctl start tissue.service, /usr/bin/systemctl daemon-reload'
+if [ ! -f /etc/sudoers.d/tissue ] || ! grep -qxF "$SUDOERS_RULE" /etc/sudoers.d/tissue; then
+  printf '%s\n' "$SUDOERS_RULE" > /etc/sudoers.d/tissue
   log "wrote /etc/sudoers.d/tissue (systemctl control for $SERVICE_USER)"
 fi
+chmod 0440 /etc/sudoers.d/tissue
 
 # --- 7. enable + start --------------------------------------------------------
 systemctl daemon-reload

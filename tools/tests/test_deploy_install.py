@@ -70,6 +70,15 @@ def main() -> None:
     check("service_stale()" in utext and "ActiveEnterTimestamp" in utext,
           "#271: currency check also compares service start time vs binary mtime")
     check("daemon-reload" in text, "#271: install.sh sudoers grants daemon-reload for unit refreshes")
+    check('grep -qxF "$SUDOERS_RULE" /etc/sudoers.d/tissue' in text,
+          "#271: install.sh converges an existing sudoers file to the managed rule")
+    check("printf '%s\\n' \"$SUDOERS_RULE\" > /etc/sudoers.d/tissue" in text,
+          "#271: sudoers printf keeps its argument on the command line (no SC2183)")
+    check("sysctl is-active --quiet" not in utext and utext.count("sysctl is-active tissue.service") >= 2,
+          "#271: sudo is-active invocations exactly match the sudoers arguments")
+    check('service_action=start' in utext and 'service_action=restart' in utext
+          and 'sysctl "$service_action" tissue.service' in utext,
+          "#271: stale inactive services are started and active services restarted")
 
     print("ALL DEPLOY-INSTALL TESTS PASSED")
 

@@ -210,22 +210,22 @@ if [ -n "$UNIT_DIR" ] && [ -d "$UNIT_DIR" ]; then
     done
 fi
 
-# --- 5. Restart the service so the new version actually runs ----------------
+# --- 5. Restart or start the service so the new version actually runs --------
 # (daemon-reload first when a unit changed on disk, #167)
 if [ "$units_refreshed" = "1" ]; then
     sysctl daemon-reload || log "daemon-reload failed — units take effect on next boot"
 fi
-if sysctl is-active --quiet tissue.service; then
-    if ! sysctl restart tissue.service; then
-        log "service restart FAILED (#271) — as tissue this needs the sudoers rule; verify: sudo cat /etc/sudoers.d/tissue; rollback with: sudo systemctl stop tissue.service && cp -f ${ROLLBACK_PATH} ${BIN_PATH} && sudo systemctl start tissue.service"
-        exit 1
-    fi
-    sleep 1
-    if ! sysctl is-active --quiet tissue.service; then
-        log "service failed to come up after restart — roll back with: cp -f ${ROLLBACK_PATH} ${BIN_PATH} && sudo systemctl restart tissue.service"
-        exit 1
-    fi
-    log "tissue.service restarted and active on the new version"
-else
-    log "tissue.service not active; binary swapped, start it manually"
+service_action=start
+if sysctl is-active tissue.service >/dev/null 2>&1; then
+    service_action=restart
 fi
+if ! sysctl "$service_action" tissue.service; then
+    log "service $service_action FAILED (#271) — as tissue this needs the sudoers rule; verify: sudo cat /etc/sudoers.d/tissue; rollback with: sudo systemctl stop tissue.service && cp -f ${ROLLBACK_PATH} ${BIN_PATH} && sudo systemctl start tissue.service"
+    exit 1
+fi
+sleep 1
+if ! sysctl is-active tissue.service >/dev/null 2>&1; then
+    log "service failed to come up after $service_action — roll back with: cp -f ${ROLLBACK_PATH} ${BIN_PATH} && sudo systemctl restart tissue.service"
+    exit 1
+fi
+log "tissue.service $service_action succeeded; service is active on the new version"
