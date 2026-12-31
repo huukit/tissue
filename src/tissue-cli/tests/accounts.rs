@@ -639,3 +639,22 @@ fn binary_only_serve_starts_and_creates_sessions_without_git_276() {
     assert!(sessions.contains("id_sha256"), "{sessions}");
     assert!(!sessions.contains(session_id), "{sessions}");
 }
+
+#[test]
+fn fresh_init_writes_auth_gitignore_and_passes_preflight_296() {
+    let repo = Scratch::new("init-preflight");
+    let gitignore = std::fs::read_to_string(repo.root.join(".gitignore")).unwrap();
+    for entry in tissue_core::accounts::AUTH_GITIGNORE_ENTRIES {
+        assert!(gitignore.lines().any(|line| line == entry), "{gitignore}");
+    }
+    let preflight =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../deploy/exposure-preflight.sh");
+    let mut cmd = Command::new("bash");
+    cmd.arg(preflight).arg(&repo.root);
+    let out = common::output(&mut cmd, common::default_timeout()).expect("run exposure preflight");
+    assert!(out.status.success(), "preflight failed: {out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for entry in tissue_core::accounts::AUTH_GITIGNORE_ENTRIES {
+        assert!(stdout.contains(&format!("covers {entry}")), "{stdout}");
+    }
+}
