@@ -43,7 +43,7 @@ tissue\-approve(1)
 Approve a pending proposal: applies the edit and clears `needs\-review`
 .TP
 tissue\-serve(1)
-Serve the read\-only local viewer (GUI) on 127.0.0.1. Loopback\-only; no remote exposure
+Serve the read\-only local viewer (GUI) on 127.0.0.1. Loopback\-only by default; internet exposure happens only through the TLS reverse proxy (#277) — a non\-loopback `\-\-bind` is possible but prints a loud warning
 .TP
 tissue\-pull(1)
 Fetch the remote and rebase onto it — never a merge commit (#110). On conflict: aborts, names the affected issue ids

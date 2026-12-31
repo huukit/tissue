@@ -165,6 +165,43 @@ def main() -> None:
         r = subprocess.run(["bash", str(pf), "/nonexistent-dir-xyz"], capture_output=True, text=True)
         check(r.returncode == 2, "#282: preflight exits 2 on a non-directory argument")
 
+    # --- install.sh --expose + Caddy (#277) ---
+    check("--expose) EXPOSE_HOST=" in text and "--expose HOSTNAME" in text,
+          "#277: install.sh parses --expose HOSTNAME and documents it")
+    check('bash "$SRC_DIR/exposure-preflight.sh" "$REPO_DIR"' in text,
+          "#277: --expose runs the #282 preflight gate on the repo first")
+    check(text.index("exposure-preflight.sh") < text.index("systemctl enable --now caddy.service"),
+          "#277: preflight DENY aborts before caddy is enabled")
+    check('echo "error: exposure preflight DENIED' in text,
+          "#277: preflight failure exits non-zero with remediation")
+
+    caddyfile = REPO / "deploy" / "Caddyfile"
+    check(caddyfile.is_file(), "deploy/Caddyfile exists")
+    cf = caddyfile.read_text()
+    check("__TISSUE_HOST__" in cf and 'sed "s/__TISSUE_HOST__/$EXPOSE_HOST/" "$SRC_DIR/Caddyfile"' in text,
+          "#277: Caddyfile is a template, install.sh substitutes the hostname")
+    check("reverse_proxy 127.0.0.1:7323" in cf, "#277: Caddy proxies to loopback serve only")
+    check("Strict-Transport-Security" in cf and "max-age=31536000" in cf,
+          "#277: HSTS header set at the TLS proxy")
+    check("X-Content-Type-Options" in cf and "X-Frame-Options" in cf and "Content-Security-Policy" in cf,
+          "#277: nosniff/XFO/CSP headers at the proxy")
+    check("rate_limit" in cf and "request_body" in cf and "max_size" in cf,
+          "#277: proxy rate limit + request body cap configured")
+
+    caddy_unit = REPO / "deploy" / "caddy.service"
+    check(caddy_unit.is_file(), "deploy/caddy.service exists")
+    cu = caddy_unit.read_text()
+    check("/usr/bin/caddy run --config /etc/caddy/Caddyfile" in cu and "WantedBy=multi-user.target" in cu,
+          "#277: caddy unit runs the proxy from /etc/caddy/Caddyfile")
+    check('install -m 0644 "$SRC_DIR/caddy.service" "$UNIT_DIR/caddy.service"' in text,
+          "#277: install.sh installs the caddy unit")
+    check("systemctl enable --now caddy.service" in text, "#277: caddy service enabled")
+    check("ufw allow 443/tcp" in text and "command -v ufw" in text,
+          "#277: firewall 443/tcp opened only when ufw is present")
+    check("if ! command -v caddy" in text and "caddyserver.com/api/download" in text,
+          "#277: caddy binary installed idempotently when missing")
+    check("ss -ltn | grep -q ':443 '" in text, "#277: install verifies caddy listens on 443")
+
     print("ALL DEPLOY-INSTALL TESTS PASSED")
 
 

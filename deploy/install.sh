@@ -7,7 +7,11 @@
 # it never deletes or re-initializes an existing repo).
 #
 # Usage (as root):
-#   sudo bash deploy/install.sh [--from-github OWNER/REPO]
+#   sudo bash deploy/install.sh [--from-github OWNER/REPO] [--expose HOSTNAME]
+#
+# --expose HOSTNAME additionally installs Caddy as a TLS reverse proxy on
+# 443 (#277): the repo must pass deploy/exposure-preflight.sh first, and
+# tissue serve itself stays bound to 127.0.0.1:7323.
 #
 # Env overrides: TISSUE_REPO_DIR (default /srv/tissue-issues),
 #                TISSUE_BIN_DIR  (default /opt/tissue/bin)
@@ -21,11 +25,13 @@ LIB_DIR=/usr/local/lib/tissue
 UNIT_DIR=/etc/systemd/system
 SERVICE_USER=tissue
 FROM_GITHUB=""
+EXPOSE_HOST=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --from-github) FROM_GITHUB="${2:?--from-github needs OWNER/REPO}"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --expose) EXPOSE_HOST="${2:?--expose needs a public HOSTNAME}"; shift 2 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -153,3 +159,50 @@ else
 fi
 log "done. View from your workstation over SSH tunnel:"
 log "  ssh -L 7323:127.0.0.1:7323 user@this-box   →   http://127.0.0.1:7323"
+
+# --- 9. optional internet exposure via Caddy (#277) --------------------------
+# Gate first: the repo must pass the pre-exposure preflight (legacy plaintext
+# token, secret-file gitignore coverage, argon2id accounts — #282/#276).
+# Cutover additionally requires the owner to have enabled the #149 repo rules.
+if [ -n "$EXPOSE_HOST" ]; then
+  log "#277: --expose $EXPOSE_HOST — running exposure-preflight.sh on $REPO_DIR first"
+  if ! bash "$SRC_DIR/exposure-preflight.sh" "$REPO_DIR"; then
+    echo "error: exposure preflight DENIED $REPO_DIR — fix the DENY lines above, then re-run" >&2
+    exit 1
+  fi
+
+  if ! command -v caddy >/dev/null 2>&1; then
+    log "installing caddy binary (>= 2.8 for rate_limit)"
+    curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=amd64" -o /usr/bin/caddy
+    chmod 0755 /usr/bin/caddy
+  else
+    log "caddy already present: $(caddy version 2>/dev/null || echo unknown)"
+  fi
+
+  mkdir -p /etc/caddy
+  if [ ! -f /etc/caddy/Caddyfile ] || ! grep -qxF "$EXPOSE_HOST {" /etc/caddy/Caddyfile; then
+    sed "s/__TISSUE_HOST__/$EXPOSE_HOST/" "$SRC_DIR/Caddyfile" > /etc/caddy/Caddyfile
+    log "wrote /etc/caddy/Caddyfile for $EXPOSE_HOST"
+  else
+    log "/etc/caddy/Caddyfile already configured for $EXPOSE_HOST"
+  fi
+  install -m 0644 "$SRC_DIR/caddy.service" "$UNIT_DIR/caddy.service"
+
+  systemctl daemon-reload
+  systemctl enable --now caddy.service
+  systemctl restart caddy.service
+
+  if command -v ufw >/dev/null 2>&1; then
+    ufw allow 443/tcp
+    log "ufw: opened 443/tcp"
+  else
+    log "ufw not present — ensure the host firewall allows 443/tcp"
+  fi
+
+  if ss -ltn | grep -q ':443 '; then
+    log "caddy listening on 443"
+  else
+    log "WARN: 443 not bound yet — check: journalctl -u caddy.service -n 30"
+  fi
+  log "exposed: https://$EXPOSE_HOST/ — tissue serve remains loopback-only (ss -ltn shows 127.0.0.1:7323)"
+fi

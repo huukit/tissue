@@ -476,6 +476,52 @@ fn serve_warns_on_legacy_plaintext_token() {
     );
 }
 
+/// #277: serve binds loopback by default; a non-loopback `--bind` is allowed
+/// only with the explicit flag and must print a loud warning (it would bypass
+/// the TLS proxy). An explicit loopback --bind stays quiet.
+#[test]
+fn serve_bind_flag_warns_on_non_loopback_277() {
+    let scratch = Scratch::new("bind-277");
+    let exe: PathBuf = env!("CARGO_BIN_EXE_tissue").into();
+
+    let start = |bind: &str| {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("reserve port");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let mut cmd = Command::new(&exe);
+        cmd.args(["serve", "--port", &port.to_string(), "--bind", bind])
+            .current_dir(&scratch.root)
+            .env_remove("TISSUE_API_TOKEN")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = common::spawn(&mut cmd).expect("spawn tissue serve");
+        for _ in 0..100 {
+            if TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(50)).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        child.kill_group();
+        let out = child.wait_with_output().expect("wait");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+
+    let err = start("0.0.0.0");
+    assert!(
+        err.contains("NON-LOOPBACK"),
+        "non-loopback --bind must warn loudly: {err}"
+    );
+    assert!(err.contains("#277"), "warning references the proxy rule: {err}");
+
+    let err = start("127.0.0.1");
+    assert!(
+        !err.contains("NON-LOOPBACK"),
+        "explicit loopback --bind must not warn: {err}"
+    );
+}
+
 #[test]
 fn serve_rejects_path_traversal() {
     let scratch = Scratch::new("traversal");

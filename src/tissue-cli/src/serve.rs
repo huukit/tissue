@@ -104,6 +104,7 @@ fn releases_dir(repo: &Path) -> PathBuf {
 
 pub fn serve(
     repo: PathBuf,
+    bind: IpAddr,
     port: u16,
     gui_root: PathBuf,
     project_prefix: Option<&str>,
@@ -119,7 +120,17 @@ pub fn serve(
         .map_err(|e| format!("opening git repo: {e}"))?;
     let accounts = AccountStore::new(grepo.clone());
     let sessions = SessionStore::from_env(grepo);
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    // #277: serve stays loopback-only by default; internet exposure happens
+    // exclusively through the TLS reverse proxy (deploy/install.sh --expose).
+    // A non-loopback bind requires the explicit `--bind` flag and warns
+    // loudly: bound to 0.0.0.0 it would bypass the proxy's TLS, rate limit,
+    // and security headers.
+    if !bind.is_loopback() {
+        eprintln!(
+            "warning: tissue serve is binding NON-LOOPBACK {bind}:{port} — this bypasses the TLS reverse proxy (deploy/install.sh --expose, #277); only use --bind behind an approved proxy setup (exposure-preflight.sh must pass)"
+        );
+    }
+    let addr = SocketAddr::new(bind, port);
     let listener = TcpListener::bind(addr).map_err(|e| format!("binding {addr}: {e}"))?;
     // #120: with no token resolvable, GUI write actions and agent POSTs
     // 401 with no startup hint. Reads are unaffected either way.

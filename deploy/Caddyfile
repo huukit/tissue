@@ -1,0 +1,25 @@
+# Caddyfile for tissue (#277) — installed by deploy/install.sh --expose <hostname>
+# with __TISSUE_HOST__ replaced by the public hostname. tissue serve itself
+# stays bound to 127.0.0.1; Caddy terminates TLS on 443 and proxies to it.
+# Requires Caddy >= 2.8 (built-in rate_limit).
+__TISSUE_HOST__ {
+	reverse_proxy 127.0.0.1:7323
+
+	# Security headers. The server already sends CSP/XFO/nosniff on every
+	# response (#283); HSTS is only meaningful over TLS, so it lives here.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Content-Security-Policy "default-src 'self'"
+	}
+
+	# Burst rate limit at the proxy edge (in addition to the per-IP auth
+	# limiter in serve, #280) and a hard cap on request bodies.
+	rate_limit {
+		zone tissue_edge 120r/m 30
+	}
+	request_body {
+		max_size 1MB
+	}
+}

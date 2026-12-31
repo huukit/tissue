@@ -160,11 +160,17 @@ pub enum Commands {
         actor: String,
     },
     /// Serve the read-only local viewer (GUI) on 127.0.0.1.
-    /// Loopback-only; no remote exposure.
+    /// Loopback-only by default; internet exposure happens only through
+    /// the TLS reverse proxy (#277) — a non-loopback `--bind` is possible
+    /// but prints a loud warning.
     Serve {
         /// Port to listen on (default 7323).
         #[arg(long, value_name = "N")]
         port: Option<u16>,
+        /// Bind address (default 127.0.0.1). Non-loopback binds require
+        /// this explicit flag and print a loud warning (#277).
+        #[arg(long, value_name = "IP")]
+        bind: Option<String>,
         /// Show only issues of one project (name mapped to an id prefix
         /// in `.tissue/config.yml`, e.g. `iam` -> `IAM`).
         #[arg(long, value_name = "NAME")]

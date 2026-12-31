@@ -20,6 +20,9 @@ This is the only document you need for one-time setup.
 | `tissue-upgrade.service` | oneshot: poll latest Release → verify → swap → restart (as user `tissue`) |
 | `tissue-upgrade.timer` | runs the upgrade every 15 minutes |
 | `tissue-upgrade.sh` | the upgrade logic (bash + curl + sha256sum only) |
+| `Caddyfile` | TLS reverse-proxy template for `--expose` (#277); `__TISSUE_HOST__` is substituted at install |
+| `caddy.service` | unit for Caddy on 443 (#277) |
+| `exposure-preflight.sh` | pre-exposure gate (#282): DENY on legacy plaintext token, uncovered secret files, or non-argon2id accounts |
 
 ## One-time setup (on the testing box, as root)
 
@@ -30,7 +33,17 @@ units, and never re-initializes an existing repo):
 ```sh
 sudo bash deploy/install.sh                     # empty issue repo
 sudo bash deploy/install.sh --from-github OWNER/REPO   # import instead
+sudo bash deploy/install.sh --expose issues.example.com   # + internet exposure via Caddy/443 (#277)
 ```
+
+`--expose HOSTNAME` runs `exposure-preflight.sh` on the repo first (aborts with
+remediation on any DENY), then installs Caddy, writes `/etc/caddy/Caddyfile`
+(`reverse_proxy 127.0.0.1:7323`, auto-HTTPS, HSTS/nosniff/XFO/CSP, rate limit
++ 1 MB body cap), enables `caddy.service`, opens `ufw 443/tcp`, and prints
+`https://HOSTNAME/`. `tissue serve` itself stays bound to `127.0.0.1:7323`
+(a non-loopback `--bind` requires the explicit flag and warns loudly).
+Cutover to a live internet-facing box additionally requires the #149 repo
+rules to be enabled by the owner in GitHub Settings.
 
 `install.sh` performs steps 1–8 below (user creation, directories, unit
 install, repo init as `tissue`, binary download, sudoers entry, enable). The

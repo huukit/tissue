@@ -337,8 +337,10 @@ tissue reject IAM-42 prop-01 --reason "premature: work not started"
 
 ## `tissue serve`
 
-Serve the local viewer (GUI) on `127.0.0.1`. **Loopback-only: it binds
-`127.0.0.1` exclusively and cannot be exposed to the network.** Before the
+Serve the local viewer (GUI) on `127.0.0.1`. **Loopback-only by default:
+internet exposure happens only through the TLS reverse proxy** installed by
+`deploy/install.sh --expose <hostname>` (#277); a non-loopback `--bind`
+requires the explicit flag and prints a loud warning. Before the
 first human account exists, reads are tokenless and writes use bearer tokens.
 Afterwards, reads require a session or bearer token, and cookie-authenticated
 writes also require CSRF (see [Accounts, sessions, and CSRF](#accounts-sessions-and-csrf-276)).
@@ -347,6 +349,7 @@ Stop it with Ctrl-C.
 ```sh
 tissue serve                 # http://127.0.0.1:7323
 tissue serve --port 8080
+tissue serve --bind 127.0.0.1   # explicit loopback (no warning)
 tissue serve --project iam   # filtered viewer
 ```
 

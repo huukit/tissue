@@ -186,7 +186,11 @@ fn run(cli: Cli) -> Result<(), String> {
             Some(&reason),
             &actor,
         ),
-        Commands::Serve { port, project } => serve_cmd(&repo, port, project.as_deref()),
+        Commands::Serve {
+            port,
+            bind,
+            project,
+        } => serve_cmd(&repo, port, bind.as_deref(), project.as_deref()),
         Commands::Pull {} => pull_cmd(&repo),
         Commands::Push { force_with_lease } => push_cmd(&repo, force_with_lease),
         Commands::Release { command } => release_cmd(&repo, command),
@@ -1010,14 +1014,27 @@ fn push_cmd(repo: &Path, force_with_lease: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn serve_cmd(repo: &Path, port: Option<u16>, project: Option<&str>) -> Result<(), String> {
+fn serve_cmd(
+    repo: &Path,
+    port: Option<u16>,
+    bind: Option<&str>,
+    project: Option<&str>,
+) -> Result<(), String> {
     let port = port.unwrap_or(serve::DEFAULT_PORT);
+    // #277: loopback is the default; a non-loopback bind is only possible
+    // via the explicit --bind flag (serve() warns loudly for it).
+    let bind_addr = match bind {
+        Some(b) => b
+            .parse::<std::net::IpAddr>()
+            .map_err(|e| format!("invalid --bind address `{b}`: {e}"))?,
+        None => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    };
     let prefix = match project {
         Some(name) => Some(project_prefix(repo, name)?),
         None => None,
     };
     let gui_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../gui");
-    serve::serve(repo.to_path_buf(), port, gui_root, prefix.as_deref())
+    serve::serve(repo.to_path_buf(), bind_addr, port, gui_root, prefix.as_deref())
 }
 
 #[cfg(test)]
