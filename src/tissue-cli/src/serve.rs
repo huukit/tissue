@@ -2293,7 +2293,7 @@ mod tests {
 
     #[test]
     fn socket_timeouts_are_applied_to_accepted_streams() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         let _client = TcpStream::connect(addr).unwrap();
         let (stream, _) = listener.accept().unwrap();
