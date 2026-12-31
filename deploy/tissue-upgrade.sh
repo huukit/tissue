@@ -32,6 +32,19 @@ units_refreshed=0
 
 log() { printf 'tissue-upgrade: %s\n' "$*" >&2; }
 
+# systemctl wrapper (#271): the upgrade service runs as the unprivileged
+# `tissue` user; restart/stop/start/daemon-reload need root. install.sh writes
+# /etc/sudoers.d/tissue granting exactly these commands via sudo, so use
+# `sudo -n` when not root (bare systemctl would be polkit-denied in a oneshot
+# and the service would silently keep the old binary).
+sysctl() {
+    if [ "$(id -u)" = "0" ]; then
+        systemctl "$@"
+    else
+        sudo -n systemctl "$@"
+    fi
+}
+
 # --- 1. What is the latest release? ----------------------------------------
 # Fetch the whole JSON body to a file first: piping curl into `grep -m1`
 # makes grep exit after the first match, curl then gets EPIPE on the
@@ -87,55 +100,81 @@ if [ -z "$expected_sha" ]; then
     log "could not fetch the sha256 sidecar for ${latest_tag}"
     exit 1
 fi
+service_stale() {
+    # #271: the stamp only proves the binary on disk is current. The service
+    # may still run an older binary (a restart failed in a previous run, e.g.
+    # before the sudo wrapper existed). Service is stale if it is inactive or
+    # started before the installed binary's mtime.
+    if ! systemctl is-active --quiet tissue.service; then
+        return 0
+    fi
+    [ -x "$BIN_PATH" ] || return 0
+    local svc_start bin_mtime
+    bin_mtime="$(stat -c %Y "$BIN_PATH" 2>/dev/null || echo 0)"
+    svc_start="$(systemctl show tissue.service -p ActiveEnterTimestamp --value 2>/dev/null)"
+    svc_start="$(date -d "$svc_start" +%s 2>/dev/null || echo 0)"
+    [ "$svc_start" -lt "$bin_mtime" ]
+}
 if [ -x "$BIN_PATH" ] && [ -f "${BIN_PATH}.sha" ] \
     && grep -q "^${expected_sha}" "${BIN_PATH}.sha"; then
-    log "installed binary already matches ${latest_tag}; nothing to do"
-    exit 0
+    if service_stale; then
+        log "binary already matches ${latest_tag} but tissue.service runs an older binary (#271) — restarting"
+        # fall through to the restart section with SKIP_DOWNLOAD=1
+        SKIP_DOWNLOAD=1
+    else
+        log "installed binary and service already match ${latest_tag}; nothing to do"
+        exit 0
+    fi
+else
+    log "installed binary differs from ${latest_tag} (or no stamp); upgrading"
+    SKIP_DOWNLOAD=0
 fi
-log "installed binary differs from ${latest_tag} (or no stamp); upgrading"
 
-# --- 2. Download the asset -------------------------------------------------
-if ! curl -fsSL --max-time 120 -o "$WORK/$ASSET" "$base/$ASSET"; then
-    log "download failed for $ASSET"
-    exit 1
-fi
+if [ "${SKIP_DOWNLOAD:-0}" = "0" ]; then
+    # --- 2. Download the asset -------------------------------------------------
+    if ! curl -fsSL --max-time 120 -o "$WORK/$ASSET" "$base/$ASSET"; then
+        log "download failed for $ASSET"
+        exit 1
+    fi
 
-# --- 3. Verify BEFORE any swap ----------------------------------------------
-cd "$WORK"
-# The downloaded asset must match the sidecar fetched in step 1 (guard
-# against a sidecar swap between the two fetches).
-printf '%s  %s\n' "$expected_sha" "$ASSET" > "$WORK/expected.sha256"
-if ! sha256sum -c "$WORK/expected.sha256" >/dev/null 2>&1; then
-    log "sha256 verification FAILED for $ASSET — no swap, service keeps the old version"
-    exit 1
-fi
-log "sha256 verified"
+    # --- 3. Verify BEFORE any swap ----------------------------------------------
+    cd "$WORK"
+    # The downloaded asset must match the sidecar fetched in step 1 (guard
+    # against a sidecar swap between the two fetches).
+    printf '%s  %s\n' "$expected_sha" "$ASSET" > "$WORK/expected.sha256"
+    if ! sha256sum -c "$WORK/expected.sha256" >/dev/null 2>&1; then
+        log "sha256 verification FAILED for $ASSET — no swap, service keeps the old version"
+        exit 1
+    fi
+    log "sha256 verified"
 
-tar xzf "$ASSET"
-new_bin="$(find . -type f -name tissue | head -1)"
-if [ -z "$new_bin" ]; then
-    log "archive did not contain a tissue binary"
-    exit 1
-fi
-chmod 0755 "$new_bin"
+    tar xzf "$ASSET"
+    new_bin="$(find . -type f -name tissue | head -1)"
+    if [ -z "$new_bin" ]; then
+        log "archive did not contain a tissue binary"
+        exit 1
+    fi
+    chmod 0755 "$new_bin"
 
-# --- 4. Atomic-ish swap with one rollback copy ------------------------------
-if [ -x "$BIN_PATH" ]; then
-    cp -f "$BIN_PATH" "$ROLLBACK_PATH"
+    # --- 4. Atomic-ish swap with one rollback copy ------------------------------
+    if [ -x "$BIN_PATH" ]; then
+        cp -f "$BIN_PATH" "$ROLLBACK_PATH"
+    fi
+    install -m 0755 "$new_bin" "${BIN_PATH}.new"
+    # Post-swap sanity check (#128): never activate a binary that cannot run —
+    # if it fails, roll back immediately and keep the old version serving.
+    if ! "${BIN_PATH}.new" --version >/dev/null 2>&1; then
+        log "new binary failed --version sanity check -- rolling back, keeping old version"
+        rm -f "${BIN_PATH}.new"
+        exit 1
+    fi
+    mv -f "${BIN_PATH}.new" "$BIN_PATH"
+    # Stamp the verified archive hash so the next run's currency check is a
+    # cheap sidecar-vs-stamp comparison (#88).
+    printf '%s  %s\n' "$expected_sha" "$ASSET" > "${BIN_PATH}.sha"
+    log "installed ${latest_tag} (rollback copy: ${ROLLBACK_PATH})"
+
 fi
-install -m 0755 "$new_bin" "${BIN_PATH}.new"
-# Post-swap sanity check (#128): never activate a binary that cannot run —
-# if it fails, roll back immediately and keep the old version serving.
-if ! "${BIN_PATH}.new" --version >/dev/null 2>&1; then
-    log "new binary failed --version sanity check -- rolling back, keeping old version"
-    rm -f "${BIN_PATH}.new"
-    exit 1
-fi
-mv -f "${BIN_PATH}.new" "$BIN_PATH"
-# Stamp the verified archive hash so the next run's currency check is a
-# cheap sidecar-vs-stamp comparison (#88).
-printf '%s  %s\n' "$expected_sha" "$ASSET" > "${BIN_PATH}.sha"
-log "installed ${latest_tag} (rollback copy: ${ROLLBACK_PATH})"
 
 # --- 4b. Unit-file staleness check (#167) -----------------------------------
 # The binary auto-upgrades but unit files live in /etc and do NOT — a stale
@@ -174,16 +213,16 @@ fi
 # --- 5. Restart the service so the new version actually runs ----------------
 # (daemon-reload first when a unit changed on disk, #167)
 if [ "$units_refreshed" = "1" ]; then
-    systemctl daemon-reload || log "daemon-reload failed (not root?) — units take effect on next boot"
+    sysctl daemon-reload || log "daemon-reload failed — units take effect on next boot"
 fi
-if systemctl is-active --quiet tissue.service; then
-    if ! systemctl restart tissue.service; then
-        log "service restart FAILED — rollback with: systemctl stop tissue.service && cp -f ${ROLLBACK_PATH} ${BIN_PATH} && systemctl start tissue.service"
+if sysctl is-active --quiet tissue.service; then
+    if ! sysctl restart tissue.service; then
+        log "service restart FAILED (#271) — as tissue this needs the sudoers rule; verify: sudo cat /etc/sudoers.d/tissue; rollback with: sudo systemctl stop tissue.service && cp -f ${ROLLBACK_PATH} ${BIN_PATH} && sudo systemctl start tissue.service"
         exit 1
     fi
     sleep 1
-    if ! systemctl is-active --quiet tissue.service; then
-        log "service failed to come up after restart — roll back with: cp -f ${ROLLBACK_PATH} ${BIN_PATH} && systemctl restart tissue.service"
+    if ! sysctl is-active --quiet tissue.service; then
+        log "service failed to come up after restart — roll back with: cp -f ${ROLLBACK_PATH} ${BIN_PATH} && sudo systemctl restart tissue.service"
         exit 1
     fi
     log "tissue.service restarted and active on the new version"
