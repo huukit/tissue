@@ -101,7 +101,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as td:
         repo = Path(td) / "demo"
         (repo / ".tissue").mkdir(parents=True)
-        (repo / ".gitignore").write_text(".tissue/secrets.yml\n**/*.tmp\n")
+        (repo / ".gitignore").write_text(".tissue/secrets.yml\n.tissue/accounts.yml\n.tissue/sessions.yml\n**/*.tmp\n")
         good_config = (
             "project: demo\ntokens:\n  - id: tok-01\n    label: human\n"
             "    sha256: abc123\n    created: now\n"
@@ -127,8 +127,12 @@ def main() -> None:
         check(r.returncode == 1 and ".tmp" in r.stderr,
               "#282: missing **/*.tmp gitignore entry denied")
         (repo / ".gitignore").write_text(".tissue/secrets.yml\n**/*.tmp\n")
+        r = run_preflight(repo)
+        check(r.returncode == 1 and "accounts.yml" in r.stderr and "sessions.yml" in r.stderr,
+              "#276: missing accounts/sessions gitignore entries denied")
+        (repo / ".gitignore").write_text(".tissue/secrets.yml\n.tissue/accounts.yml\n.tissue/sessions.yml\n**/*.tmp\n")
 
-        # (c) accounts.yml (#276 forward-compat): argon2 only
+        # (c) accounts.yml (#276): argon2id only
         (repo / ".tissue" / "accounts.yml").write_text(
             "accounts:\n  - user: tuomas\n    password: plainpw\n")
         r = run_preflight(repo)
@@ -137,7 +141,25 @@ def main() -> None:
         (repo / ".tissue" / "accounts.yml").write_text(
             "accounts:\n  - user: tuomas\n    password: $argon2id$v=19$m=65536,t=3,p=4$xyz\n")
         r = run_preflight(repo)
-        check(r.returncode == 0, f"#282: argon2 accounts pass ({r.stderr.strip()})")
+        check(r.returncode == 0, f"#282: argon2id accounts pass ({r.stderr.strip()})")
+        (repo / ".tissue" / "accounts.yml").write_text(
+            "accounts:\n  - user: tuomas\n    password: $argon2i$v=19$m=65536,t=3,p=4$xyz\n")
+        r = run_preflight(repo)
+        check(r.returncode == 1 and "argon2id" in r.stderr,
+              "#276: argon2i is not accepted as argon2id")
+        (repo / ".tissue" / "accounts.yml").unlink()
+
+        tracked_repo = Path(td) / "tracked"
+        (tracked_repo / ".tissue").mkdir(parents=True)
+        (tracked_repo / ".tissue" / "config.yml").write_text(good_config)
+        (tracked_repo / ".gitignore").write_text(
+            ".tissue/secrets.yml\n.tissue/accounts.yml\n.tissue/sessions.yml\n**/*.tmp\n")
+        (tracked_repo / ".tissue" / "accounts.yml").write_text("accounts: []\n")
+        subprocess.run(["git", "init", "--quiet", str(tracked_repo)], check=True)
+        subprocess.run(["git", "-C", str(tracked_repo), "add", "-f", ".tissue/accounts.yml"], check=True)
+        r = run_preflight(tracked_repo)
+        check(r.returncode == 1 and "already git-tracked" in r.stderr,
+              "#276: tracked account secret is denied even when gitignore exists")
 
         # usage / bad dir -> exit 2
         r = subprocess.run(["bash", str(pf), "/nonexistent-dir-xyz"], capture_output=True, text=True)

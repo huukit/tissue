@@ -111,6 +111,11 @@ body {
 .topbar h1 { margin: 0; font-size: 1.4rem; }
 .topbar h1 a { color: var(--text); text-decoration: none; }
 .tagline { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.auth-status { display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; margin-top: 0.35rem; font-size: 0.85rem; }
+.auth-status:empty { display: none; }
+.login-card { max-width: 24rem; margin: 2rem auto; padding: 1.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+.login-card form { display: grid; gap: 0.75rem; }
+.login-card input { font: inherit; padding: 0.45rem; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: inherit; }
 
 .layout {
   display: flex;

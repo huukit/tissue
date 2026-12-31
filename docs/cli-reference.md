@@ -260,7 +260,8 @@ On sync, tissue POSTs the usual JSON envelope (`issue`, `revision`,
 order: an `env:VAR_NAME` reference, an entry in the **gitignored**
 `.tissue/secrets.yml` (e.g. `mistral: "sk-…"`), or the `TISSUE_AGENT_API_KEY`
 env var. The key never appears in `config.yml`, the agent stream, commits,
-or logs. `tissue init` writes a `.gitignore` covering `.tissue/secrets.yml`.
+or logs. `tissue init` writes a `.gitignore` covering `.tissue/secrets.yml`,
+`.tissue/accounts.yml`, `.tissue/sessions.yml`, and `**/*.tmp`.
 `PUT /api/config` rejects any literal secret under the `agent:` block
 (e.g. `api_key:`) with 400; `GET /api/config` scrubs secret-named keys, so
 only the reference is ever visible. HTTP failures (401, timeouts,
@@ -275,7 +276,7 @@ example inline, #205).
 The same settings are viewable and editable in the GUI under **Settings**
 (mode toggle, endpoint/model/key-reference, write-only key field with
 show/hide) via `GET /api/config` (whitelisted keys only — `api_token` is
-never returned) and `PUT /api/config` (token-protected; non-whitelisted
+never returned) and `PUT /api/config` (write-auth rules above; non-whitelisted
 keys are rejected, one commit per change).
 
 ---
@@ -337,9 +338,11 @@ tissue reject IAM-42 prop-01 --reason "premature: work not started"
 ## `tissue serve`
 
 Serve the local viewer (GUI) on `127.0.0.1`. **Loopback-only: it binds
-`127.0.0.1` exclusively and cannot be exposed to the network.** Reads
-(GET) are tokenless; every write endpoint is token-protected (see
-[API tokens](#api-tokens-159)). Stop it with Ctrl-C.
+`127.0.0.1` exclusively and cannot be exposed to the network.** Before the
+first human account exists, reads are tokenless and writes use bearer tokens.
+Afterwards, reads require a session or bearer token, and cookie-authenticated
+writes also require CSRF (see [Accounts, sessions, and CSRF](#accounts-sessions-and-csrf-276)).
+Stop it with Ctrl-C.
 
 ```sh
 tissue serve                 # http://127.0.0.1:7323
@@ -368,11 +371,65 @@ Set `TISSUE_LOGIN_MAX_FAILURES` and `TISSUE_LOGIN_WINDOW_SECS` to positive
 integers to override those failure-limit defaults. Failures and lockouts are
 audit-logged to stderr without token material (#280).
 
+Login failures use the same failure window with independent per-(IP, username)
+buckets. Successful login resets that bucket.
+
+### Accounts, sessions, and CSRF (#276)
+
+- `POST /api/login` with `{"username":"alice","password":"…"}` returns a
+  session cookie and a CSRF token. Failures are generic `401` responses and
+  are rate-limited; successful login resets the failure bucket.
+- `GET /api/me` is public and reports `{authenticated, accounts_enabled}`.
+  A valid session also returns its username and an additional CSRF token;
+  up to four recent CSRF hashes per session allow independent browser tabs.
+- `POST /api/logout` requires the session cookie and `X-CSRF-Token`, revokes
+  the server-side session, and clears the cookie.
+- Once the first account exists, every other API read requires a session or
+  bearer token. Static GUI assets, `/api/meta`, and `/api/me` remain public so
+  the login screen works. Cookie-authenticated non-GET requests require
+  `X-CSRF-Token`; bearer-authenticated requests are exempt.
+- The `tissue_session` cookie is `HttpOnly; Secure; SameSite=Strict; Path=/`.
+  `Secure` is always set, so interactive login is intended for the TLS reverse
+  proxy rather than plain HTTP. Session ids and CSRF tokens are stored only as
+  SHA-256 hashes in gitignored `.tissue/sessions.yml` and survive restarts.
+- Sessions default to 8-hour idle expiry, 24-hour absolute expiry, and 64
+  concurrent sessions. Override with positive `TISSUE_SESSION_IDLE_SECS`,
+  `TISSUE_SESSION_ABSOLUTE_SECS`, and `TISSUE_SESSION_MAX` values.
+- Login/logout audit events go only to stderr with UTC, IP, and actor — never
+  passwords, hashes, session ids, or CSRF tokens, and never as pre-auth repo
+  mutations (#280). Local account CLI mutations create actor-attributed empty
+  git audit commits while secret files remain untracked.
+
 All responses include `Content-Security-Policy: default-src 'self'`,
 `X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff` (#283). All
 `/api/*` responses, including errors and `429` responses, include
 `Cache-Control: no-store`; static GUI responses do not add `Cache-Control`
 (#281).
+
+---
+
+## `tissue account <SUBCOMMAND>` (#276)
+
+Manage human username/password accounts. Passwords are stored as argon2id
+hashes in gitignored `.tissue/accounts.yml`; session ids and CSRF tokens are
+stored only as SHA-256 hashes in gitignored `.tissue/sessions.yml`. Agent API
+keys remain in `.tissue/secrets.yml`. All three secret files and `**/*.tmp`
+are covered by `.gitignore`, and secret files are written atomically with mode
+0600 and never staged.
+
+```sh
+tissue account add alice --actor human:tuomas
+tissue account list
+tissue account passwd alice --actor human:tuomas
+tissue account remove alice --actor human:tuomas
+```
+
+`add` and `passwd` prompt for the password without echo; automation can use
+`TISSUE_ACCOUNT_PASSWORD` instead of an argv field. `list` prints only
+usernames and creation timestamps, never password hashes. `add`, `passwd`, and
+`remove` create actor-attributed empty audit commits; `passwd` and `remove`
+also revoke that user's active sessions. First-time setup converges any
+missing secret/tmp `.gitignore` entries with a path-limited commit.
 
 ---
 
@@ -448,8 +505,8 @@ already-cut release fails. Commits: exactly one, `release cut <ID>`.
 
 ### Config API (#137)
 
-- `GET /api/config` — tokenless read of the **whitelisted** config view: `project`, `remote`, `agent`. `api_token` is never returned.
-- `PUT /api/config` — token-protected write: a JSON object of top-level keys (`agent`, `remote`, `project`); `api_token` and any other key are rejected with 400 before anything is written. One `config update via api` commit per change. `{"agent": null}` removes the agent block (sync goes back to record-only).
+- `GET /api/config` — read-auth rules above apply to the **whitelisted** config view: `project`, `remote`, `agent`. `api_token` is never returned.
+- `PUT /api/config` — write-auth rules above apply: a JSON object of top-level keys (`agent`, `remote`, `project`); `api_token` and any other key are rejected with 400 before anything is written. One `config update via api` commit per change. `{"agent": null}` removes the agent block (sync goes back to record-only).
 
 ### Meta API (#143)
 
@@ -477,22 +534,23 @@ fallback).
 `serve` exposes the project mapping over HTTP — the same tissue-core
 module as `tissue project`, so CLI and API cannot drift:
 
-- `GET /api/projects` — tokenless read: `{"default": "e2e", "projects": [{"name": "e2e", "prefix": "IAM", "default": true}, ...]}`
-- `POST /api/projects` — token-protected write: `{"name": "ops", "prefix": "OPS", "actor"?: "human:gui"}` → `201 {"created": true}` and one `project add: <name> -> <prefix>` commit; conflicts (duplicate prefix, remapping an existing name) → 409; invalid input → 400.
+- `GET /api/projects` — read-auth rules above apply: `{"default": "e2e", "projects": [{"name": "e2e", "prefix": "IAM", "default": true}, ...]}`
+- `POST /api/projects` — write-auth rules above apply: `{"name": "ops", "prefix": "OPS", "actor"?: "human:gui"}` → `201 {"created": true}` and one `project add: <name> -> <prefix>` commit; conflicts (duplicate prefix, remapping an existing name) → 409; invalid input → 400.
 
 ### Releases API (#173)
 
 `serve` exposes release creation over HTTP through the same tissue-core
 module as `tissue release create`, so CLI and API cannot drift:
 
-- `GET /api/releases` — tokenless read: `[{ "id": "v1.0.0", "title": "…", "status": "draft", "created": "…", "updated": "…" }]`
-- `GET /api/releases/<id>` — tokenless read: release front matter + derived assigned issues
-- `POST /api/releases` — token-protected write: `{"id": "v1.2.3", "title": "…", "body"?: "…", "actor"?: "human:gui"}` → `201 {"created": "v1.2.3", "title": "…"}` and one `release create <id>: <title>` commit; the release starts as `draft` under `.tissue/releases/<id>/`. Duplicate id → 409; an id that is not `v`+semver → 400. The GUI's Releases view has a "+ New release" button wired to this endpoint.
+- `GET /api/releases` — read-auth rules above apply: `[{ "id": "v1.0.0", "title": "…", "status": "draft", "created": "…", "updated": "…" }]`
+- `GET /api/releases/<id>` — read-auth rules above apply: release front matter + derived assigned issues
+- `POST /api/releases` — write-auth rules above apply: `{"id": "v1.2.3", "title": "…", "body"?: "…", "actor"?: "human:gui"}` → `201 {"created": "v1.2.3", "title": "…"}` and one `release create <id>: <title>` commit; the release starts as `draft` under `.tissue/releases/<id>/`. Duplicate id → 409; an id that is not `v`+semver → 400. The GUI's Releases view has a "+ New release" button wired to this endpoint.
 
 ### API tokens (#159)
 
-The write API authenticates with bearer tokens. Managed tokens are issued,
-listed, and revoked with `tissue token`:
+Agent and legacy automation authenticate with bearer tokens; human browser
+sessions use the same routes with the CSRF rules above. Managed tokens are
+issued, listed, and revoked with `tissue token`:
 
 ```sh
 tissue token issue --label human:tuomas    # prints the secret ONCE

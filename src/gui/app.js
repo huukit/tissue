@@ -40,6 +40,10 @@ async function loadProjects() {
 let cachedProjects = [];
 /** API token, sessionStorage only — never persisted server-side (#98 AC5). */
 const TOKEN_KEY = "tissue-api-token";
+let csrfToken = "";
+let currentUser = "";
+let accountsEnabled = false;
+let authAllowed = true;
 function getToken() {
     var _a;
     return (_a = sessionStorage.getItem(TOKEN_KEY)) !== null && _a !== void 0 ? _a : "";
@@ -66,14 +70,31 @@ function esc(s) {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
 }
+function bearerHeaders() {
+    const token = getToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+function csrfHeaders() {
+    return csrfToken ? { "X-CSRF-Token": csrfToken } : {};
+}
+function handleAuthResponse(res) {
+    if (res.status !== 401)
+        return;
+    currentUser = "";
+    csrfToken = "";
+    authAllowed = !accountsEnabled || getToken().length > 0;
+    renderAuthStatus();
+    if (!authAllowed)
+        renderLogin();
+}
 async function postJson(url, body) {
     var _a;
-    const token = getToken();
     const res = await fetch(url, {
         method: "POST",
-        headers: Object.assign({ "Content-Type": "application/json" }, (token ? { Authorization: `Bearer ${token}` } : {})),
+        headers: Object.assign(Object.assign({ "Content-Type": "application/json" }, bearerHeaders()), csrfHeaders()),
         body: JSON.stringify(body),
     });
+    handleAuthResponse(res);
     const data = (await res.json().catch(() => null));
     if (!res.ok) {
         throw new Error((_a = data === null || data === void 0 ? void 0 : data.error) !== null && _a !== void 0 ? _a : `request failed: ${res.status}`);
@@ -83,12 +104,12 @@ async function postJson(url, body) {
 /** #137: PUT helper for /api/config (token-protected write). */
 async function putJson(url, body) {
     var _a;
-    const token = getToken();
     const res = await fetch(url, {
         method: "PUT",
-        headers: Object.assign({ "Content-Type": "application/json" }, (token ? { Authorization: `Bearer ${token}` } : {})),
+        headers: Object.assign(Object.assign({ "Content-Type": "application/json" }, bearerHeaders()), csrfHeaders()),
         body: JSON.stringify(body),
     });
+    handleAuthResponse(res);
     const data = (await res.json().catch(() => null));
     if (!res.ok) {
         throw new Error((_a = data === null || data === void 0 ? void 0 : data.error) !== null && _a !== void 0 ? _a : `request failed: ${res.status}`);
@@ -97,7 +118,8 @@ async function putJson(url, body) {
 }
 async function fetchJson(url) {
     var _a;
-    const res = await fetch(url, { method: "GET" });
+    const res = await fetch(url, { method: "GET", headers: bearerHeaders() });
+    handleAuthResponse(res);
     if (!res.ok) {
         const data = (await res.json().catch(() => null));
         throw new Error((_a = data === null || data === void 0 ? void 0 : data.error) !== null && _a !== void 0 ? _a : `request failed: ${res.status}`);
@@ -108,11 +130,11 @@ async function fetchJson(url) {
  * authed even for reads — the list is masked, only issue returns a secret). */
 async function fetchAuthed(url) {
     var _a;
-    const token = getToken();
     const res = await fetch(url, {
         method: "GET",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: bearerHeaders(),
     });
+    handleAuthResponse(res);
     const data = (await res.json().catch(() => null));
     if (!res.ok) {
         throw new Error((_a = data === null || data === void 0 ? void 0 : data.error) !== null && _a !== void 0 ? _a : `request failed: ${res.status}`);
@@ -589,9 +611,9 @@ function renderIssueList() {
     bindSearch();
     bindFilters();
 }
-/** #199: outside Settings, never render a token input — browsers/password
- *  managers autofill password fields, leaking the token onto every view.
- *  Masked status chip with Change (→ Settings) / Clear instead. */
+/** #199: outside Settings and the login screen, never render a token input —
+ *  browsers/password managers autofill password fields, leaking the token onto
+ *  every view. Masked status chip with Change (→ Settings) / Clear instead. */
 function tokenBarHtml() {
     const has = !!getToken();
     return `<div class="token-bar">
@@ -602,8 +624,8 @@ function tokenBarHtml() {
         : `<span class="token-hint">No API token — writes are read-only. <a id="token-change" href="#/settings">Set it on Settings</a></span>`}
   </div>`;
 }
-/** #199: the token entry field exists ONLY on the Settings page, hardened
- *  against autofill (autocomplete="new-password", dedicated name). */
+/** #199: the token entry field exists only on Settings and the login screen,
+ *  hardened against autofill (autocomplete="new-password", dedicated name). */
 function settingsTokenBarHtml() {
     const has = !!getToken();
     return `<div class="token-bar">
@@ -622,14 +644,14 @@ function bindTokenBar() {
         save.addEventListener("click", () => {
             setToken(input.value.trim());
             input.value = ""; // #199: never leave the token in the field
-            void route();
+            void routeWithAuth();
         });
     }
     const clear = document.getElementById("token-clear");
     if (clear) {
         clear.addEventListener("click", () => {
             setToken("");
-            void route();
+            void routeWithAuth();
         });
     }
 }
@@ -1884,6 +1906,123 @@ async function route() {
     updateNav("issues");
     renderIssueList();
 }
+function renderAuthStatus() {
+    var _a;
+    const el = document.getElementById("auth-status");
+    if (!el)
+        return;
+    if (currentUser) {
+        el.innerHTML = `<span>Signed in as <strong>${esc(currentUser)}</strong></span>
+      <button id="logout-btn" class="btn btn-ghost" type="button">Logout</button>`;
+        (_a = document.getElementById("logout-btn")) === null || _a === void 0 ? void 0 : _a.addEventListener("click", () => void logout());
+    }
+    else if (accountsEnabled && getToken()) {
+        el.innerHTML = "<span>Agent token active</span>";
+    }
+    else {
+        el.textContent = "";
+    }
+}
+function renderLogin() {
+    var _a;
+    const el = app();
+    if (!el)
+        return;
+    authAllowed = false;
+    el.innerHTML = `<section class="login-card">
+    <h2>Sign in</h2>
+    <form id="login-form">
+      <label for="login-username">Username</label>
+      <input id="login-username" name="username" autocomplete="username" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+      <p id="login-result" class="edit-result" aria-live="polite"></p>
+    </form>
+    <details>
+      <summary>Agent token</summary>
+      ${settingsTokenBarHtml()}
+    </details>
+  </section>`;
+    (_a = document.getElementById("login-form")) === null || _a === void 0 ? void 0 : _a.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void login();
+    });
+    bindTokenBar();
+}
+async function refreshAuthState() {
+    var _a, _b;
+    try {
+        const res = await fetch("/api/me", { method: "GET", headers: bearerHeaders() });
+        if (!res.ok)
+            throw new Error(`auth status failed: ${res.status}`);
+        const me = (await res.json());
+        accountsEnabled = me.accounts_enabled;
+        currentUser = me.authenticated ? ((_a = me.username) !== null && _a !== void 0 ? _a : "") : "";
+        csrfToken = me.authenticated ? ((_b = me.csrf_token) !== null && _b !== void 0 ? _b : "") : "";
+        authAllowed = !accountsEnabled || me.authenticated || getToken().length > 0;
+    }
+    catch (_c) {
+        currentUser = "";
+        csrfToken = "";
+        authAllowed = false;
+    }
+    renderAuthStatus();
+    return authAllowed;
+}
+async function routeWithAuth() {
+    if (await refreshAuthState()) {
+        await route();
+    }
+    else {
+        renderLogin();
+    }
+}
+async function login() {
+    var _a, _b, _c;
+    const username = document.getElementById("login-username").value.trim();
+    const passwordInput = document.getElementById("login-password");
+    const result = document.getElementById("login-result");
+    if (!username || !passwordInput.value) {
+        result.textContent = "Username and password are required.";
+        return;
+    }
+    try {
+        const res = await fetch("/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password: passwordInput.value }),
+        });
+        const data = (await res.json().catch(() => null));
+        if (!res.ok) {
+            result.textContent = (_a = data === null || data === void 0 ? void 0 : data.error) !== null && _a !== void 0 ? _a : `Sign-in failed: ${res.status}`;
+            return;
+        }
+        currentUser = (_b = data === null || data === void 0 ? void 0 : data.username) !== null && _b !== void 0 ? _b : username;
+        csrfToken = (_c = data === null || data === void 0 ? void 0 : data.csrf_token) !== null && _c !== void 0 ? _c : "";
+        accountsEnabled = true;
+        authAllowed = true;
+        passwordInput.value = "";
+        renderAuthStatus();
+        await route();
+    }
+    catch (e) {
+        result.textContent = e instanceof Error ? e.message : String(e);
+    }
+}
+async function logout() {
+    try {
+        await postJson("/api/logout", {});
+    }
+    catch (_a) {
+        return;
+    }
+    currentUser = "";
+    csrfToken = "";
+    allIssues = [];
+    cachedProjects = [];
+    await routeWithAuth();
+}
 /** #143: footer line `tissue vX · API vN · LICENSE`, fetched from
  * /api/meta on every load; the served HTML already carries the
  * compiled-in version as the fallback if the fetch fails. */
@@ -1916,7 +2055,7 @@ function init() {
         });
     }
     bindNewProject();
-    window.addEventListener("hashchange", () => void route());
-    void route();
+    window.addEventListener("hashchange", () => void routeWithAuth());
+    void routeWithAuth();
 }
 init();

@@ -130,6 +130,13 @@ interface MetaInfo {
   build?: { target?: string; profile?: string };
 }
 
+interface MeInfo {
+  authenticated: boolean;
+  accounts_enabled: boolean;
+  username?: string;
+  csrf_token?: string;
+}
+
 /** #135/#175/#178: one entry of GET /api/projects. */
 interface ProjectInfo {
   name: string;
@@ -150,6 +157,10 @@ let cachedProjects: ProjectInfo[] = [];
 
 /** API token, sessionStorage only — never persisted server-side (#98 AC5). */
 const TOKEN_KEY = "tissue-api-token";
+let csrfToken = "";
+let currentUser = "";
+let accountsEnabled = false;
+let authAllowed = true;
 
 function getToken(): string {
   return sessionStorage.getItem(TOKEN_KEY) ?? "";
@@ -178,16 +189,35 @@ function esc(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
+function bearerHeaders(): Record<string, string> {
   const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function csrfHeaders(): Record<string, string> {
+  return csrfToken ? { "X-CSRF-Token": csrfToken } : {};
+}
+
+function handleAuthResponse(res: Response): void {
+  if (res.status !== 401) return;
+  currentUser = "";
+  csrfToken = "";
+  authAllowed = !accountsEnabled || getToken().length > 0;
+  renderAuthStatus();
+  if (!authAllowed) renderLogin();
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...bearerHeaders(),
+      ...csrfHeaders(),
     },
     body: JSON.stringify(body),
   });
+  handleAuthResponse(res);
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok) {
     throw new Error(data?.error ?? `request failed: ${res.status}`);
@@ -197,15 +227,16 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 /** #137: PUT helper for /api/config (token-protected write). */
 async function putJson<T>(url: string, body: unknown): Promise<T> {
-  const token = getToken();
   const res = await fetch(url, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...bearerHeaders(),
+      ...csrfHeaders(),
     },
     body: JSON.stringify(body),
   });
+  handleAuthResponse(res);
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok) {
     throw new Error(data?.error ?? `request failed: ${res.status}`);
@@ -214,7 +245,8 @@ async function putJson<T>(url: string, body: unknown): Promise<T> {
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { method: "GET" });
+  const res = await fetch(url, { method: "GET", headers: bearerHeaders() });
+  handleAuthResponse(res);
   if (!res.ok) {
     const data = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new Error(data?.error ?? `request failed: ${res.status}`);
@@ -225,11 +257,11 @@ async function fetchJson<T>(url: string): Promise<T> {
 /** #174: GET with the bearer token (the token-management endpoints are
  * authed even for reads — the list is masked, only issue returns a secret). */
 async function fetchAuthed<T>(url: string): Promise<T> {
-  const token = getToken();
   const res = await fetch(url, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: bearerHeaders(),
   });
+  handleAuthResponse(res);
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok) {
     throw new Error(data?.error ?? `request failed: ${res.status}`);
@@ -709,9 +741,9 @@ interface ProposalForQueue {
   proposal: PendingProposal;
 }
 
-/** #199: outside Settings, never render a token input — browsers/password
- *  managers autofill password fields, leaking the token onto every view.
- *  Masked status chip with Change (→ Settings) / Clear instead. */
+/** #199: outside Settings and the login screen, never render a token input —
+ *  browsers/password managers autofill password fields, leaking the token onto
+ *  every view. Masked status chip with Change (→ Settings) / Clear instead. */
 function tokenBarHtml(): string {
   const has = !!getToken();
   return `<div class="token-bar">
@@ -723,8 +755,8 @@ function tokenBarHtml(): string {
   </div>`;
 }
 
-/** #199: the token entry field exists ONLY on the Settings page, hardened
- *  against autofill (autocomplete="new-password", dedicated name). */
+/** #199: the token entry field exists only on Settings and the login screen,
+ *  hardened against autofill (autocomplete="new-password", dedicated name). */
 function settingsTokenBarHtml(): string {
   const has = !!getToken();
   return `<div class="token-bar">
@@ -744,14 +776,14 @@ function bindTokenBar(): void {
     save.addEventListener("click", () => {
       setToken(input.value.trim());
       input.value = ""; // #199: never leave the token in the field
-      void route();
+      void routeWithAuth();
     });
   }
   const clear = document.getElementById("token-clear");
   if (clear) {
     clear.addEventListener("click", () => {
       setToken("");
-      void route();
+      void routeWithAuth();
     });
   }
 }
@@ -2038,6 +2070,116 @@ async function route(): Promise<void> {
   renderIssueList();
 }
 
+function renderAuthStatus(): void {
+  const el = document.getElementById("auth-status");
+  if (!el) return;
+  if (currentUser) {
+    el.innerHTML = `<span>Signed in as <strong>${esc(currentUser)}</strong></span>
+      <button id="logout-btn" class="btn btn-ghost" type="button">Logout</button>`;
+    document.getElementById("logout-btn")?.addEventListener("click", () => void logout());
+  } else if (accountsEnabled && getToken()) {
+    el.innerHTML = "<span>Agent token active</span>";
+  } else {
+    el.textContent = "";
+  }
+}
+
+function renderLogin(): void {
+  const el = app();
+  if (!el) return;
+  authAllowed = false;
+  el.innerHTML = `<section class="login-card">
+    <h2>Sign in</h2>
+    <form id="login-form">
+      <label for="login-username">Username</label>
+      <input id="login-username" name="username" autocomplete="username" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+      <p id="login-result" class="edit-result" aria-live="polite"></p>
+    </form>
+    <details>
+      <summary>Agent token</summary>
+      ${settingsTokenBarHtml()}
+    </details>
+  </section>`;
+  document.getElementById("login-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void login();
+  });
+  bindTokenBar();
+}
+
+async function refreshAuthState(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/me", { method: "GET", headers: bearerHeaders() });
+    if (!res.ok) throw new Error(`auth status failed: ${res.status}`);
+    const me = (await res.json()) as MeInfo;
+    accountsEnabled = me.accounts_enabled;
+    currentUser = me.authenticated ? (me.username ?? "") : "";
+    csrfToken = me.authenticated ? (me.csrf_token ?? "") : "";
+    authAllowed = !accountsEnabled || me.authenticated || getToken().length > 0;
+  } catch {
+    currentUser = "";
+    csrfToken = "";
+    authAllowed = false;
+  }
+  renderAuthStatus();
+  return authAllowed;
+}
+
+async function routeWithAuth(): Promise<void> {
+  if (await refreshAuthState()) {
+    await route();
+  } else {
+    renderLogin();
+  }
+}
+
+async function login(): Promise<void> {
+  const username = (document.getElementById("login-username") as HTMLInputElement).value.trim();
+  const passwordInput = document.getElementById("login-password") as HTMLInputElement;
+  const result = document.getElementById("login-result")!;
+  if (!username || !passwordInput.value) {
+    result.textContent = "Username and password are required.";
+    return;
+  }
+  try {
+    const res = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password: passwordInput.value }),
+    });
+    const data = (await res.json().catch(() => null)) as (MeInfo & { error?: string }) | null;
+    if (!res.ok) {
+      result.textContent = data?.error ?? `Sign-in failed: ${res.status}`;
+      return;
+    }
+    currentUser = data?.username ?? username;
+    csrfToken = data?.csrf_token ?? "";
+    accountsEnabled = true;
+    authAllowed = true;
+    passwordInput.value = "";
+    renderAuthStatus();
+    await route();
+  } catch (e) {
+    result.textContent = e instanceof Error ? e.message : String(e);
+  }
+}
+
+async function logout(): Promise<void> {
+  try {
+    await postJson<{ authenticated: boolean }>("/api/logout", {});
+  } catch {
+    return;
+  }
+  currentUser = "";
+  csrfToken = "";
+  allIssues = [];
+  cachedProjects = [];
+  await routeWithAuth();
+}
+
 /** #143: footer line `tissue vX · API vN · LICENSE`, fetched from
  * /api/meta on every load; the served HTML already carries the
  * compiled-in version as the fallback if the fetch fails. */
@@ -2069,8 +2211,8 @@ function init(): void {
     });
   }
   bindNewProject();
-  window.addEventListener("hashchange", () => void route());
-  void route();
+  window.addEventListener("hashchange", () => void routeWithAuth());
+  void routeWithAuth();
 }
 
 init();

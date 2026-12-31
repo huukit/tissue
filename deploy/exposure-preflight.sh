@@ -7,9 +7,9 @@
 # DENY lines + remediation when it is not. Checks:
 #   (a) no legacy plaintext `api_token:` in git-tracked .tissue/config.yml
 #       (hash-only `tokens:` entries are fine at rest, #159 model);
-#   (b) .gitignore covers .tissue/secrets.yml and **/*.tmp;
+#   (b) .gitignore covers agent secrets, accounts, sessions, and **/*.tmp;
 #   (c) if .tissue/accounts.yml exists (#276), every password entry is an
-#       argon2 hash, never plaintext.
+#       argon2id hash, never plaintext; secret files are never tracked.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -66,9 +66,9 @@ if [ -f "$CONFIG" ]; then
     fi
 fi
 
-# (b) gitignore coverage for secrets and tmp files.
+# (b) gitignore coverage for every secret store and tmp files.
 if [ -f "$GITIGNORE" ]; then
-    for entry in '.tissue/secrets.yml' '**/*.tmp'; do
+    for entry in '.tissue/secrets.yml' '.tissue/accounts.yml' '.tissue/sessions.yml' '**/*.tmp'; do
         if grep -qxF -- "$entry" "$GITIGNORE"; then
             ok ".gitignore covers $entry"
         else
@@ -76,27 +76,31 @@ if [ -f "$GITIGNORE" ]; then
         fi
     done
 else
-    deny "no .gitignore in $REPO_DIR — add one containing .tissue/secrets.yml and '**/*.tmp'"
+    deny "no .gitignore in $REPO_DIR — add .tissue/secrets.yml, .tissue/accounts.yml, .tissue/sessions.yml, and '**/*.tmp'"
 fi
 
-# (c) accounts.yml (#276, forward-compatible): password entries must be
-# argon2 hashes. Skipped silently until accounts land.
+tracked=$(git -C "$REPO_DIR" ls-files -- .tissue/secrets.yml .tissue/accounts.yml .tissue/sessions.yml 2>/dev/null || true)
+if [ -n "$tracked" ]; then
+    deny "secret files are already git-tracked: $tracked — remove them from the index and history before exposure"
+fi
+
+# (c) accounts.yml (#276): password entries must be argon2id hashes.
 if [ -f "$ACCOUNTS" ]; then
     bad_line=$(awk '
         /^[[:space:]]*password:/ {
             line = $0
             sub(/^[[:space:]]*password:[[:space:]]*/, "", line)
             gsub(/^"|"$/, "", line)
-            if (line != "" && substr(line, 1, 7) != "$argon2") {
+            if (line != "" && index(line, "$argon2id$") != 1) {
                 print NR
                 exit
             }
         }
     ' "$ACCOUNTS")
     if [ -n "$bad_line" ]; then
-        deny ".tissue/accounts.yml has a non-argon2 password entry (line $bad_line) — accounts must be argon2-hashed before exposure (#276)"
+        deny ".tissue/accounts.yml has a non-argon2id password entry (line $bad_line) — accounts must be argon2id-hashed before exposure (#276)"
     else
-        ok "all accounts.yml password entries are argon2 hashes"
+        ok "all accounts.yml password entries are argon2id hashes"
     fi
 fi
 

@@ -9,6 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tissue_core::accounts::{AccountStore, SessionStore};
 use tissue_core::git;
 use tissue_core::human::{IssueFile, IssueStatus, ReleaseFile};
 use tissue_core::state::Decision;
@@ -114,11 +115,15 @@ pub fn serve(
             repo.display()
         ));
     }
+    let grepo =
+        tissue_core::git::Repo::open(&repo).map_err(|e| format!("opening git repo: {e}"))?;
+    let accounts = AccountStore::new(grepo.clone());
+    let sessions = SessionStore::from_env(grepo);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let listener = TcpListener::bind(addr).map_err(|e| format!("binding {addr}: {e}"))?;
     // #120: with no token resolvable, GUI write actions and agent POSTs
     // 401 with no startup hint. Reads are unaffected either way.
-    if !write_auth_configured(&repo) {
+    if !write_auth_configured(&repo) && !accounts.accounts_enabled()? {
         eprintln!(
             "note: no API token configured (tissue token issue, or TISSUE_API_TOKEN env) — the GUI and agent write API are read-only until one is set"
         );
@@ -176,8 +181,18 @@ pub fn serve(
                 let gui_root = gui_root.clone();
                 let prefix = project_prefix.map(|p| p.to_string());
                 let auth_limiter = auth_limiter.clone();
+                let accounts = accounts.clone();
+                let sessions = sessions.clone();
                 handles.push_back(std::thread::spawn(move || {
-                    if let Err(e) = handle(s, &repo, &gui_root, prefix.as_deref(), &auth_limiter) {
+                    if let Err(e) = handle(
+                        s,
+                        &repo,
+                        &gui_root,
+                        prefix.as_deref(),
+                        &auth_limiter,
+                        &accounts,
+                        &sessions,
+                    ) {
                         eprintln!("warning: request failed: {e}");
                     }
                 }));
@@ -194,6 +209,8 @@ fn handle(
     gui_root: &Path,
     project_prefix: Option<&str>,
     auth_limiter: &AuthLimiter,
+    accounts: &AccountStore,
+    sessions: &SessionStore,
 ) -> Result<(), String> {
     let mut reader = BufReader::new(&mut stream);
     let line = match read_line_capped(&mut reader, MAX_REQUEST_LINE_BYTES) {
@@ -313,6 +330,8 @@ fn handle(
         let context = RouteContext {
             scope: &scope,
             auth_limiter,
+            accounts,
+            sessions,
         };
         return api_route(&mut stream, &method, rest, repo, &headers, &body, &context);
     }
@@ -343,6 +362,8 @@ struct ReadScope<'a> {
 struct RouteContext<'a> {
     scope: &'a ReadScope<'a>,
     auth_limiter: &'a AuthLimiter,
+    accounts: &'a AccountStore,
+    sessions: &'a SessionStore,
 }
 
 /// #212: minimal query-string read for /api GETs — percent-decodes values
@@ -395,6 +416,7 @@ fn api_route(
 ) -> Result<(), String> {
     let scope = context.scope;
     let auth_limiter = context.auth_limiter;
+    let accounts = context.accounts;
     let rest = rest.trim_matches('/');
     let token_route = rest == "tokens" || rest.starts_with("tokens/");
     if token_route || method == "POST" || method == "PUT" {
@@ -404,22 +426,72 @@ fn api_route(
             return respond_rate_limited(stream, retry);
         }
     }
-    // #174: token management API — every verb is bearer-authed (the list is
-    // masked; only POST /api/tokens returns the secret, exactly once).
+    if rest == "login" {
+        if method == "POST" {
+            return api_login(stream, body, context);
+        }
+        return respond_json(stream, 405, "{\"error\":\"method not allowed\"}");
+    }
+    if rest == "logout" {
+        if method == "POST" {
+            return api_logout(stream, headers, context);
+        }
+        return respond_json(stream, 405, "{\"error\":\"method not allowed\"}");
+    }
+    if rest == "me" {
+        if method == "GET" {
+            return api_me(stream, headers, context);
+        }
+        return respond_json(stream, 405, "{\"error\":\"method not allowed\"}");
+    }
+    if rest == "meta" && method == "GET" {
+        return api_meta(stream);
+    }
+
+    let accounts_enabled = match accounts.accounts_enabled() {
+        Ok(enabled) => enabled,
+        Err(_) => {
+            return respond_json(stream, 500, "{\"error\":\"authentication unavailable\"}");
+        }
+    };
+
+    // #174: token management uses bearer auth before accounts and
+    // session-or-bearer auth afterwards (the list is masked; only POST returns
+    // a secret, exactly once).
     if token_route {
-        return api_tokens_route(stream, method, rest, repo, headers, body, auth_limiter);
+        let actor_id = if accounts_enabled {
+            require_session_or_bearer(stream, repo, headers, context, method != "GET")?
+        } else {
+            require_bearer_actor(stream, repo, headers, auth_limiter)?
+        };
+        let Some(actor_id) = actor_id else {
+            return Ok(());
+        };
+        return api_tokens_route(stream, method, rest, repo, body, &actor_id);
     }
     // Write endpoints (agent API, #80): POST only, token-protected.
     // A GET on a write route is refused with 405 (write path is POST-only).
     if method == "POST" {
-        return api_write_route(stream, rest, repo, headers, body, auth_limiter);
+        let Some(actor_id) = require_write_actor(stream, repo, headers, context, accounts_enabled)?
+        else {
+            return Ok(());
+        };
+        return api_write_route(stream, rest, repo, body, &actor_id);
     }
     // #137: PUT is the config-update verb (whitelisted keys only).
     if method == "PUT" {
-        return api_put_route(stream, rest, repo, headers, body, auth_limiter);
+        let Some(actor_id) = require_write_actor(stream, repo, headers, context, accounts_enabled)?
+        else {
+            return Ok(());
+        };
+        return api_put_route(stream, rest, repo, body, &actor_id);
     }
-    // Reads: GET only, loopback-only, tokenless. A GET on a write-only
-    // subroute (records/propose) tells the caller to POST with a token.
+    if !require_read_access(stream, repo, headers, context, accounts_enabled)? {
+        return Ok(());
+    }
+
+    // Reads: GET only, loopback-only, tokenless until the first account exists.
+    // A GET on a write-only subroute (records/propose) tells the caller to POST.
     if let Some(t) = rest.strip_prefix("issues/") {
         // records/proposals are GET-readable (#98 timeline/queue); only the
         // POST-only writes (records append, propose, approve, reject) are
@@ -466,10 +538,6 @@ fn api_route(
     if rest == "config" {
         return api_config_get(stream, repo);
     }
-    // #143: product/version/license/API-version metadata (tokenless read).
-    if rest == "meta" {
-        return api_meta(stream);
-    }
     if rest == "releases" {
         return api_releases(stream, repo);
     }
@@ -479,7 +547,7 @@ fn api_route(
     respond_json(stream, 404, "{\"error\":\"unknown api route\"}")
 }
 
-/// GET /api/meta (#143): product metadata — tokenless read like every GET.
+/// GET /api/meta (#143): public product metadata, including on the login screen.
 /// Shape: {"product":"tissue","version":"…","api_version":"v1",
 /// "license":"GPL-3.0-only","license_url":"…","build":{"target":"…","profile":"release"}}.
 /// Absolute filesystem paths are never returned (#283).
@@ -495,8 +563,8 @@ fn api_meta(stream: &mut TcpStream) -> Result<(), String> {
     respond_json(stream, 200, &body)
 }
 
-/// GET /api/projects — the configured project mapping (tokenless read,
-/// same as every GET). Shape: {"default": "...", "projects": [...]}.
+/// GET /api/projects — the configured project mapping under the shared
+/// read-auth rules. Shape: {"default": "...", "projects": [...]}.
 fn api_projects(stream: &mut TcpStream, repo: &Path) -> Result<(), String> {
     let grepo = tissue_core::git::Repo::open(repo).map_err(|e| format!("opening git repo: {e}"))?;
     let projects = tissue_core::projects::Projects::new(grepo);
@@ -524,8 +592,8 @@ fn api_projects(stream: &mut TcpStream, repo: &Path) -> Result<(), String> {
     )
 }
 
-/// GET /api/config (#137): the whitelisted view of `.tissue/config.yml` —
-/// tokenless read like every GET. `api_token` is never included.
+/// GET /api/config (#137): the whitelisted view of `.tissue/config.yml` under
+/// the shared read-auth rules. `api_token` is never included.
 fn api_config_get(stream: &mut TcpStream, repo: &Path) -> Result<(), String> {
     match tissue_core::config::whitelisted_view(repo) {
         Ok(view) => {
@@ -544,26 +612,12 @@ fn api_put_route(
     stream: &mut TcpStream,
     rest: &str,
     repo: &Path,
-    headers: &str,
     body: &[u8],
-    auth_limiter: &AuthLimiter,
+    actor_id: &str,
 ) -> Result<(), String> {
     if rest != "config" {
         return respond_json(stream, 404, "{\"error\":\"unknown api route\"}");
     }
-    // #159: same token resolution as every write route (env override →
-    // managed hashes → legacy line).
-    if !write_auth_configured(repo) {
-        return respond_json(
-            stream,
-            503,
-            "{\"error\":\"write API disabled: no token configured (tissue token issue, or TISSUE_API_TOKEN env)\"}",
-        );
-    }
-    // #192: same helper — actor comes from the token label, never the body.
-    let Some(actor_id) = require_bearer_actor(stream, repo, headers, auth_limiter)? else {
-        return Ok(());
-    };
     let payload = match std::str::from_utf8(body) {
         Ok(s) => s,
         Err(_) => {
@@ -822,7 +876,12 @@ fn peer_ip(stream: &TcpStream) -> Result<IpAddr, String> {
 }
 
 fn audit_auth_event(ip: IpAddr, actor: Option<&str>, event: &str) {
-    let actor = actor.unwrap_or("unknown").replace(['\r', '\n'], "_");
+    let actor: String = actor
+        .unwrap_or("unknown")
+        .chars()
+        .map(|c| if c.is_control() { '_' } else { c })
+        .take(128)
+        .collect();
     eprintln!(
         "auth audit: event={event} ip={ip} actor={actor} utc={}",
         crate::now_utc()
@@ -857,7 +916,17 @@ fn require_bearer_actor(
     headers: &str,
     auth_limiter: &AuthLimiter,
 ) -> Result<Option<String>, String> {
-    if !write_auth_configured(repo) {
+    require_bearer_actor_impl(stream, repo, headers, auth_limiter, true)
+}
+
+fn require_bearer_actor_impl(
+    stream: &mut TcpStream,
+    repo: &Path,
+    headers: &str,
+    auth_limiter: &AuthLimiter,
+    require_configured: bool,
+) -> Result<Option<String>, String> {
+    if require_configured && !write_auth_configured(repo) {
         respond_json(
             stream,
             503,
@@ -897,8 +966,288 @@ fn require_bearer_actor(
     Ok(None)
 }
 
-/// #174: token management for the Settings page. Every verb is
-/// bearer-authed. `GET /api/tokens` lists id/label/created (masked — never
+const SESSION_COOKIE: &str = "tissue_session";
+
+fn header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    headers.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if key.trim().eq_ignore_ascii_case(name) {
+            Some(value.trim())
+        } else {
+            None
+        }
+    })
+}
+
+fn cookie_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    headers.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if !key.trim().eq_ignore_ascii_case("cookie") {
+            return None;
+        }
+        value.split(';').find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            if key == name {
+                Some(value.trim())
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn session_cookie(raw_id: &str) -> String {
+    format!("{SESSION_COOKIE}={raw_id}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400")
+}
+
+fn clear_session_cookie() -> String {
+    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+}
+
+fn require_session_actor(
+    stream: &mut TcpStream,
+    headers: &str,
+    context: &RouteContext<'_>,
+    csrf_required: bool,
+) -> Result<Option<String>, String> {
+    let Some(raw_id) = cookie_value(headers, SESSION_COOKIE) else {
+        respond_json(stream, 401, "{\"error\":\"authentication required\"}")?;
+        return Ok(None);
+    };
+    let now = tissue_core::accounts::now_unix();
+    let Some(view) = context.sessions.validate_at(raw_id, now)? else {
+        respond_json(stream, 401, "{\"error\":\"authentication required\"}")?;
+        return Ok(None);
+    };
+    if !context.accounts.contains(&view.username)? {
+        let _ = context.sessions.logout(raw_id, now)?;
+        respond_json(stream, 401, "{\"error\":\"authentication required\"}")?;
+        return Ok(None);
+    }
+    if csrf_required {
+        let Some(supplied) = header_value(headers, "x-csrf-token") else {
+            respond_json(stream, 403, "{\"error\":\"CSRF token required\"}")?;
+            return Ok(None);
+        };
+        if !context
+            .sessions
+            .verify_csrf_at(&view.id_sha256, supplied, now)?
+        {
+            respond_json(stream, 403, "{\"error\":\"invalid CSRF token\"}")?;
+            return Ok(None);
+        }
+    }
+    Ok(Some(format!("human:{}", view.username)))
+}
+
+fn require_session_or_bearer(
+    stream: &mut TcpStream,
+    repo: &Path,
+    headers: &str,
+    context: &RouteContext<'_>,
+    csrf_required: bool,
+) -> Result<Option<String>, String> {
+    if bearer_token(headers).is_some() {
+        return require_bearer_actor_impl(stream, repo, headers, context.auth_limiter, false);
+    }
+    require_session_actor(stream, headers, context, csrf_required)
+}
+
+fn require_write_actor(
+    stream: &mut TcpStream,
+    repo: &Path,
+    headers: &str,
+    context: &RouteContext<'_>,
+    accounts_enabled: bool,
+) -> Result<Option<String>, String> {
+    if accounts_enabled {
+        require_session_or_bearer(stream, repo, headers, context, true)
+    } else {
+        require_bearer_actor(stream, repo, headers, context.auth_limiter)
+    }
+}
+
+fn require_read_access(
+    stream: &mut TcpStream,
+    repo: &Path,
+    headers: &str,
+    context: &RouteContext<'_>,
+    accounts_enabled: bool,
+) -> Result<bool, String> {
+    if !accounts_enabled {
+        return Ok(true);
+    }
+    Ok(require_session_or_bearer(stream, repo, headers, context, false)?.is_some())
+}
+
+fn api_login(
+    stream: &mut TcpStream,
+    body: &[u8],
+    context: &RouteContext<'_>,
+) -> Result<(), String> {
+    let payload = match std::str::from_utf8(body) {
+        Ok(payload) => payload,
+        Err(_) => {
+            return respond_json(stream, 400, "{\"error\":\"body must be UTF-8 JSON\"}");
+        }
+    };
+    let value = match parse_json_body(payload) {
+        Ok(value) => value,
+        Err(code) => {
+            return respond_json(stream, code, "{\"error\":\"body must be a JSON object\"}");
+        }
+    };
+    let (Some(username), Some(password)) = (
+        json_field(&value, "username"),
+        json_field(&value, "password"),
+    ) else {
+        return respond_json(
+            stream,
+            400,
+            "{\"error\":\"body must have string fields: username, password\"}",
+        );
+    };
+    let ip = peer_ip(stream)?;
+    let actor = format!("human:{username}");
+    let key = AuthKey::Login {
+        ip,
+        username: if username.len() <= 64 {
+            username.to_string()
+        } else {
+            "\0invalid".to_string()
+        },
+    };
+    if let Some(retry) = context.auth_limiter.check_failure(&key)? {
+        audit_auth_event(ip, Some(&actor), "login_lockout");
+        return respond_rate_limited(stream, retry);
+    }
+    match context.accounts.verify(username, password) {
+        Ok(Some(account)) => {
+            context.auth_limiter.reset(&key)?;
+            let secrets = match context
+                .sessions
+                .create_at(&account.username, tissue_core::accounts::now_unix())
+            {
+                Ok(secrets) => secrets,
+                Err(_) => {
+                    audit_auth_event(ip, Some(&actor), "login_error");
+                    return respond_json(stream, 503, "{\"error\":\"could not create session\"}");
+                }
+            };
+            audit_auth_event(ip, Some(&actor), "login_ok");
+            let body = format!(
+                "{{\"authenticated\":true,\"username\":{},\"csrf_token\":{}}}",
+                json_str(&account.username),
+                json_str(&secrets.csrf_token)
+            );
+            let headers = format!(
+                "Cache-Control: no-store\r\nSet-Cookie: {}\r\n",
+                session_cookie(&secrets.id)
+            );
+            write_response(stream, 200, "application/json", body.as_bytes(), &headers)
+        }
+        Ok(None) => {
+            let retry = context.auth_limiter.record_failure(&key)?;
+            audit_auth_event(
+                ip,
+                Some(&actor),
+                if retry.is_some() {
+                    "login_lockout"
+                } else {
+                    "login_failure"
+                },
+            );
+            if let Some(retry) = retry {
+                respond_rate_limited(stream, retry)
+            } else {
+                respond_json(stream, 401, "{\"error\":\"invalid username or password\"}")
+            }
+        }
+        Err(_) => {
+            audit_auth_event(ip, Some(&actor), "login_error");
+            respond_json(stream, 500, "{\"error\":\"authentication unavailable\"}")
+        }
+    }
+}
+
+fn api_logout(
+    stream: &mut TcpStream,
+    headers: &str,
+    context: &RouteContext<'_>,
+) -> Result<(), String> {
+    let Some(actor) = require_session_actor(stream, headers, context, true)? else {
+        return Ok(());
+    };
+    if let Some(raw_id) = cookie_value(headers, SESSION_COOKIE) {
+        let _ = context
+            .sessions
+            .logout(raw_id, tissue_core::accounts::now_unix())?;
+    }
+    audit_auth_event(peer_ip(stream)?, Some(&actor), "logout");
+    let response_headers = format!(
+        "Cache-Control: no-store\r\nSet-Cookie: {}\r\n",
+        clear_session_cookie()
+    );
+    write_response(
+        stream,
+        200,
+        "application/json",
+        b"{\"authenticated\":false}",
+        &response_headers,
+    )
+}
+
+fn api_me(stream: &mut TcpStream, headers: &str, context: &RouteContext<'_>) -> Result<(), String> {
+    let enabled = match context.accounts.accounts_enabled() {
+        Ok(enabled) => enabled,
+        Err(_) => {
+            return respond_json(stream, 500, "{\"error\":\"authentication unavailable\"}");
+        }
+    };
+    if !enabled {
+        return respond_json(
+            stream,
+            200,
+            "{\"authenticated\":false,\"accounts_enabled\":false}",
+        );
+    }
+    let Some(raw_id) = cookie_value(headers, SESSION_COOKIE) else {
+        return respond_json(
+            stream,
+            200,
+            "{\"authenticated\":false,\"accounts_enabled\":true}",
+        );
+    };
+    let now = tissue_core::accounts::now_unix();
+    let Some(me) = context.sessions.issue_csrf_at(raw_id, now)? else {
+        return respond_json(
+            stream,
+            200,
+            "{\"authenticated\":false,\"accounts_enabled\":true}",
+        );
+    };
+    if !context.accounts.contains(&me.username)? {
+        let _ = context.sessions.logout(raw_id, now)?;
+        return respond_json(
+            stream,
+            200,
+            "{\"authenticated\":false,\"accounts_enabled\":true}",
+        );
+    }
+    respond_json(
+        stream,
+        200,
+        &format!(
+            "{{\"authenticated\":true,\"accounts_enabled\":true,\"username\":{},\"csrf_token\":{}}}",
+            json_str(&me.username),
+            json_str(&me.csrf_token)
+        ),
+    )
+}
+
+/// #174: token management for the Settings page. Every verb requires
+/// bearer auth before accounts and session-or-bearer auth afterwards.
+/// `GET /api/tokens` lists id/label/created (masked — never
 /// hashes, never secrets) plus a `legacy` flag when a plaintext `api_token:`
 /// line still exists; `POST /api/tokens {"label"}` issues one and returns
 /// the secret exactly once; `POST /api/tokens/<id>/revoke` fails closed.
@@ -908,13 +1257,9 @@ fn api_tokens_route(
     method: &str,
     rest: &str,
     repo: &Path,
-    headers: &str,
     body: &[u8],
-    auth_limiter: &AuthLimiter,
+    actor_id: &str,
 ) -> Result<(), String> {
-    let Some(actor_id) = require_bearer_actor(stream, repo, headers, auth_limiter)? else {
-        return Ok(());
-    };
     let rest = rest.trim_matches('/');
     let Some(store) = token_store(repo) else {
         return respond_json(stream, 500, "{\"error\":\"opening git repo\"}");
@@ -1036,16 +1381,9 @@ fn api_write_route(
     stream: &mut TcpStream,
     rest: &str,
     repo: &Path,
-    headers: &str,
     body: &[u8],
-    auth_limiter: &AuthLimiter,
+    actor_id: &str,
 ) -> Result<(), String> {
-    // Auth failures are explicit and never log the token (AC4). #192: the
-    // token is resolved once and the workflow actor is derived from its
-    // label server-side.
-    let Some(actor_id) = require_bearer_actor(stream, repo, headers, auth_limiter)? else {
-        return Ok(());
-    };
     let payload = match std::str::from_utf8(body) {
         Ok(s) => s,
         Err(_) => {
@@ -1062,29 +1400,29 @@ fn api_write_route(
         return api_write_agent_test(stream, repo);
     }
     if rest == "issues" {
-        return api_write_create_issue(stream, repo, &actor_id, payload);
+        return api_write_create_issue(stream, repo, actor_id, payload);
     }
     if rest == "projects" {
-        return api_write_create_project(stream, repo, &actor_id, payload);
+        return api_write_create_project(stream, repo, actor_id, payload);
     }
     if rest == "releases" {
-        return api_write_create_release(stream, repo, &actor_id, payload);
+        return api_write_create_release(stream, repo, actor_id, payload);
     }
     if let Some(tail) = rest.strip_prefix("issues/") {
         let Some((id, verb)) = tail.split_once('/') else {
             return respond_json(stream, 404, "{\"error\":\"unknown api route\"}");
         };
         match verb {
-            "records" => return api_write_append_record(stream, repo, &actor_id, id, payload),
-            "propose" => return api_write_propose(stream, repo, &actor_id, id, payload),
+            "records" => return api_write_append_record(stream, repo, actor_id, id, payload),
+            "propose" => return api_write_propose(stream, repo, actor_id, id, payload),
             "approve" => {
-                return api_write_decide(stream, repo, &actor_id, id, payload, Decision::Approve)
+                return api_write_decide(stream, repo, actor_id, id, payload, Decision::Approve)
             }
             "reject" => {
-                return api_write_decide(stream, repo, &actor_id, id, payload, Decision::Reject)
+                return api_write_decide(stream, repo, actor_id, id, payload, Decision::Reject)
             }
-            "sync" => return api_write_sync(stream, repo, &actor_id, id, payload),
-            "edit" => return api_write_edit(stream, repo, &actor_id, id, payload),
+            "sync" => return api_write_sync(stream, repo, actor_id, id, payload),
+            "edit" => return api_write_edit(stream, repo, actor_id, id, payload),
             _ => {
                 return respond_json(stream, 404, "{\"error\":\"unknown api route\"}");
             }

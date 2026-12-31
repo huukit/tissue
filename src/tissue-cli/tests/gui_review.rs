@@ -559,9 +559,8 @@ fn gui_ships_design_pass_controls() {
     );
 }
 
-/// #199: the token entry input exists ONLY in the Settings route markup —
-/// every other view renders a masked chip (no autofillable password field),
-/// and the Settings input is hardened (autocomplete=new-password, name).
+/// #199: the shared token entry input is limited to Settings and login markup;
+/// other views render a masked chip, and the input is hardened against autofill.
 #[test]
 fn token_input_only_on_settings() {
     let repo = Scratch::new("token-199");
@@ -600,6 +599,30 @@ fn token_input_only_on_settings() {
     assert!(
         status.contains("200") && !html.contains("api-token"),
         "index.html has no token input: {status}"
+    );
+}
+
+#[test]
+fn gui_login_logout_and_csrf_assets_276() {
+    let repo = Scratch::new("gui-auth-276");
+    let server = start_server(&repo);
+    let (status, js) = get(&server.addr, "/app.js");
+    assert!(status.contains("200"), "{status}");
+    for needle in [
+        "/api/login",
+        "/api/logout",
+        "X-CSRF-Token",
+        "Signed in as",
+        "login-form",
+        "routeWithAuth",
+        "Agent token",
+    ] {
+        assert!(js.contains(needle), "app.js missing {needle}");
+    }
+    let (status, html) = get(&server.addr, "/");
+    assert!(
+        status.contains("200") && html.contains("id=\"auth-status\""),
+        "auth header container: {status} {html}"
     );
 }
 
