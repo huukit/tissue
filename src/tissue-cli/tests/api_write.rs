@@ -82,6 +82,13 @@ struct Server {
     addr: SocketAddr,
 }
 
+impl Server {
+    fn stop(self) -> Vec<u8> {
+        let (_, _, stderr) = self.child.kill_and_collect().expect("stop tissue serve");
+        stderr
+    }
+}
+
 fn start_server(repo: &Scratch) -> Server {
     start_server_with_env(repo, &[])
 }
@@ -156,6 +163,24 @@ fn http_once(addr: &SocketAddr, request: &str) -> Result<(String, String), Strin
         .read_to_string(&mut body)
         .map_err(|e| format!("read body: {e}"))?;
     Ok((status, body))
+}
+
+fn raw_http(addr: &SocketAddr, request: &str) -> String {
+    let mut stream = TcpStream::connect(addr).expect("connect raw HTTP client");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("set read timeout");
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("set write timeout");
+    stream
+        .write_all(request.as_bytes())
+        .expect("write raw request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("read raw response");
+    response
 }
 
 fn post(
@@ -1652,4 +1677,71 @@ fn issue_types_and_workflow_via_api() {
         issue.contains("type: task"),
         "type applied on approve: {issue}"
     );
+}
+
+#[test]
+fn bearer_failures_are_limited_and_audited_280() {
+    fn rejected(addr: &SocketAddr) -> String {
+        raw_http(
+            addr,
+            "POST /api/issues HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer bad-token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+    }
+
+    let repo = Scratch::new("auth-limit-280");
+    repo.set_token("good-token");
+    let server = start_server_with_env(
+        &repo,
+        &[
+            ("TISSUE_LOGIN_MAX_FAILURES", "2"),
+            ("TISSUE_LOGIN_WINDOW_SECS", "1"),
+        ],
+    );
+    let addr = server.addr;
+    for _ in 0..2 {
+        let response = rejected(&addr);
+        assert!(response.contains(" 401 "), "{response}");
+    }
+    let limited = rejected(&addr);
+    assert!(limited.contains(" 429 "), "{limited}");
+    assert!(limited.contains("Retry-After:"), "{limited}");
+
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (status, _, body) = post(
+        &addr,
+        "/api/issues",
+        r#"{"id":"IAM-1","title":"after window"}"#,
+        Some("good-token"),
+    );
+    assert!(status.contains("201"), "{status} {body}");
+
+    let logs = String::from_utf8_lossy(&server.stop()).into_owned();
+    assert!(logs.contains("auth audit: event=bearer_failure"), "{logs}");
+    assert!(logs.contains("auth audit: event=bearer_lockout"), "{logs}");
+    assert!(logs.contains("ip=127.0.0.1"), "{logs}");
+    assert!(logs.contains("utc="), "{logs}");
+    assert!(!logs.contains("bad-token"), "{logs}");
+    assert!(!logs.contains("good-token"), "{logs}");
+}
+
+#[test]
+fn write_request_cap_precedes_auth_280() {
+    let repo = Scratch::new("request-cap-280");
+    let server = start_server(&repo);
+    let addr = server.addr;
+    let request = "GET /api/tokens HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret-token\r\nConnection: close\r\n\r\n";
+    for n in 0..100 {
+        let response = raw_http(&addr, request);
+        assert!(response.contains(" 503 "), "request {n}: {response}");
+    }
+    let limited = raw_http(&addr, request);
+    assert!(limited.contains(" 429 "), "{limited}");
+    assert!(limited.contains("Retry-After:"), "{limited}");
+
+    let logs = String::from_utf8_lossy(&server.stop()).into_owned();
+    assert!(
+        logs.contains("auth audit: event=request_rate_limit"),
+        "{logs}"
+    );
+    assert!(!logs.contains("secret-token"), "{logs}");
 }

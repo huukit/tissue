@@ -5,6 +5,7 @@
 //! clear "not yet available" error until that lands.
 
 mod api_write;
+mod auth_limit;
 mod bootstrap;
 mod serve;
 

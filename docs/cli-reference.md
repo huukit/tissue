@@ -361,6 +361,13 @@ Accepted sockets have 30-second read and write timeouts so partial pre-auth
 requests cannot hold all 64 connection handlers indefinitely (#279). Set
 `TISSUE_SOCKET_TIMEOUT_SECS` to a positive integer to override the default.
 
+Write endpoints and `/api/tokens` allow 100 requests per minute per client IP
+before authentication. Failed bearer auth is limited to 10 failures per
+15-minute rolling window per IP before `429` responses with `Retry-After`.
+Set `TISSUE_LOGIN_MAX_FAILURES` and `TISSUE_LOGIN_WINDOW_SECS` to positive
+integers to override those failure-limit defaults. Failures and lockouts are
+audit-logged to stderr without token material (#280).
+
 ---
 
 ## `tissue token <SUBCOMMAND>` (#159)

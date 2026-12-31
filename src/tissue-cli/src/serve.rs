@@ -27,6 +27,7 @@ fn gui_index_html() -> &'static str {
 const GUI_APP_JS: &str = include_str!("../../gui/app.js");
 const GUI_STYLE_CSS: &str = include_str!("../../gui/style.css");
 
+use crate::auth_limit::{AuthKey, AuthLimiter};
 use crate::{issues_dir, tissue_dir};
 
 /// Default port for the loopback viewer.
@@ -141,6 +142,7 @@ pub fn serve(
     let mut handles: std::collections::VecDeque<std::thread::JoinHandle<()>> =
         std::collections::VecDeque::new();
     let timeout = socket_timeout();
+    let auth_limiter = AuthLimiter::from_env();
     for stream in listener.incoming() {
         // Reap finished handlers first so the cap reflects live work.
         while let Some(h) = handles.front() {
@@ -165,8 +167,9 @@ pub fn serve(
                 let repo = repo.clone();
                 let gui_root = gui_root.clone();
                 let prefix = project_prefix.map(|p| p.to_string());
+                let auth_limiter = auth_limiter.clone();
                 handles.push_back(std::thread::spawn(move || {
-                    if let Err(e) = handle(s, &repo, &gui_root, prefix.as_deref()) {
+                    if let Err(e) = handle(s, &repo, &gui_root, prefix.as_deref(), &auth_limiter) {
                         eprintln!("warning: request failed: {e}");
                     }
                 }));
@@ -182,6 +185,7 @@ fn handle(
     repo: &Path,
     gui_root: &Path,
     project_prefix: Option<&str>,
+    auth_limiter: &AuthLimiter,
 ) -> Result<(), String> {
     let mut reader = BufReader::new(&mut stream);
     let line = match read_line_capped(&mut reader, MAX_REQUEST_LINE_BYTES) {
@@ -298,7 +302,11 @@ fn handle(
             project_prefix,
             search: query.as_deref().and_then(|q| query_param(q, "q")),
         };
-        return api_route(&mut stream, &method, rest, repo, &headers, &body, &scope);
+        let context = RouteContext {
+            scope: &scope,
+            auth_limiter,
+        };
+        return api_route(&mut stream, &method, rest, repo, &headers, &body, &context);
     }
 
     // Outside /api the viewer stays read-only: GET only (405 with JSON error).
@@ -322,6 +330,11 @@ fn handle(
 struct ReadScope<'a> {
     project_prefix: Option<&'a str>,
     search: Option<String>,
+}
+
+struct RouteContext<'a> {
+    scope: &'a ReadScope<'a>,
+    auth_limiter: &'a AuthLimiter,
 }
 
 /// #212: minimal query-string read for /api GETs — percent-decodes values
@@ -370,22 +383,32 @@ fn api_route(
     repo: &Path,
     headers: &str,
     body: &[u8],
-    scope: &ReadScope<'_>,
+    context: &RouteContext<'_>,
 ) -> Result<(), String> {
+    let scope = context.scope;
+    let auth_limiter = context.auth_limiter;
     let rest = rest.trim_matches('/');
+    let token_route = rest == "tokens" || rest.starts_with("tokens/");
+    if token_route || method == "POST" || method == "PUT" {
+        let ip = peer_ip(stream)?;
+        if let Some(retry) = auth_limiter.check_request(ip)? {
+            audit_auth_event(ip, None, "request_rate_limit");
+            return respond_rate_limited(stream, retry);
+        }
+    }
     // #174: token management API — every verb is bearer-authed (the list is
     // masked; only POST /api/tokens returns the secret, exactly once).
-    if rest == "tokens" || rest.starts_with("tokens/") {
-        return api_tokens_route(stream, method, rest, repo, headers, body);
+    if token_route {
+        return api_tokens_route(stream, method, rest, repo, headers, body, auth_limiter);
     }
     // Write endpoints (agent API, #80): POST only, token-protected.
     // A GET on a write route is refused with 405 (write path is POST-only).
     if method == "POST" {
-        return api_write_route(stream, rest, repo, headers, body);
+        return api_write_route(stream, rest, repo, headers, body, auth_limiter);
     }
     // #137: PUT is the config-update verb (whitelisted keys only).
     if method == "PUT" {
-        return api_put_route(stream, rest, repo, headers, body);
+        return api_put_route(stream, rest, repo, headers, body, auth_limiter);
     }
     // Reads: GET only, loopback-only, tokenless. A GET on a write-only
     // subroute (records/propose) tells the caller to POST with a token.
@@ -517,6 +540,7 @@ fn api_put_route(
     repo: &Path,
     headers: &str,
     body: &[u8],
+    auth_limiter: &AuthLimiter,
 ) -> Result<(), String> {
     if rest != "config" {
         return respond_json(stream, 404, "{\"error\":\"unknown api route\"}");
@@ -531,7 +555,7 @@ fn api_put_route(
         );
     }
     // #192: same helper — actor comes from the token label, never the body.
-    let Some(actor_id) = require_bearer_actor(stream, repo, headers)? else {
+    let Some(actor_id) = require_bearer_actor(stream, repo, headers, auth_limiter)? else {
         return Ok(());
     };
     let payload = match std::str::from_utf8(body) {
@@ -784,6 +808,34 @@ fn bearer_token(headers: &str) -> Option<String> {
     })
 }
 
+fn peer_ip(stream: &TcpStream) -> Result<IpAddr, String> {
+    stream
+        .peer_addr()
+        .map(|addr| addr.ip())
+        .map_err(|e| format!("reading peer address: {e}"))
+}
+
+fn audit_auth_event(ip: IpAddr, actor: Option<&str>, event: &str) {
+    let actor = actor.unwrap_or("unknown").replace(['\r', '\n'], "_");
+    eprintln!(
+        "auth audit: event={event} ip={ip} actor={actor} utc={}",
+        crate::now_utc()
+    );
+}
+
+fn respond_rate_limited(stream: &mut TcpStream, retry: Duration) -> Result<(), String> {
+    let body = "{\"error\":\"too many requests\"}";
+    let head = format!(
+        "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: {}\r\nConnection: close\r\n\r\n",
+        body.len(),
+        retry.as_secs().max(1)
+    );
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(body.as_bytes()))
+        .map_err(|e| format!("writing response: {e}"))
+}
+
 /// Shared bearer gate for write-ish routes (#159/#174): 503 when no token
 /// is configured at all, 401 on missing/invalid/revoked. The token value is
 /// never logged or echoed. Returns Ok(true) when authed; Ok(false) when the
@@ -796,6 +848,7 @@ fn require_bearer_actor(
     stream: &mut TcpStream,
     repo: &Path,
     headers: &str,
+    auth_limiter: &AuthLimiter,
 ) -> Result<Option<String>, String> {
     if !write_auth_configured(repo) {
         respond_json(
@@ -805,23 +858,36 @@ fn require_bearer_actor(
         )?;
         return Ok(None);
     }
-    match bearer_token(headers) {
-        Some(provided) => match actor_from_token(repo, &provided) {
-            Some(a) => Ok(Some(a)),
-            None => {
-                respond_json(stream, 401, "{\"error\":\"invalid or revoked token\"}")?;
-                Ok(None)
-            }
-        },
-        None => {
-            respond_json(
-                stream,
-                401,
-                "{\"error\":\"missing Authorization: Bearer <token> header\"}",
-            )?;
-            Ok(None)
-        }
+    let ip = peer_ip(stream)?;
+    let key = AuthKey::Ip(ip);
+    if let Some(retry) = auth_limiter.check_failure(&key)? {
+        audit_auth_event(ip, None, "bearer_lockout");
+        respond_rate_limited(stream, retry)?;
+        return Ok(None);
     }
+    let error = match bearer_token(headers) {
+        Some(provided) => match actor_from_token(repo, &provided) {
+            Some(actor) => return Ok(Some(actor)),
+            None => "invalid or revoked token",
+        },
+        None => "missing Authorization: Bearer <token> header",
+    };
+    let retry = auth_limiter.record_failure(&key)?;
+    audit_auth_event(
+        ip,
+        None,
+        if retry.is_some() {
+            "bearer_lockout"
+        } else {
+            "bearer_failure"
+        },
+    );
+    if let Some(retry) = retry {
+        respond_rate_limited(stream, retry)?;
+    } else {
+        respond_json(stream, 401, &format!("{{\"error\":{}}}", json_str(error)))?;
+    }
+    Ok(None)
 }
 
 /// #174: token management for the Settings page. Every verb is
@@ -837,8 +903,9 @@ fn api_tokens_route(
     repo: &Path,
     headers: &str,
     body: &[u8],
+    auth_limiter: &AuthLimiter,
 ) -> Result<(), String> {
-    let Some(actor_id) = require_bearer_actor(stream, repo, headers)? else {
+    let Some(actor_id) = require_bearer_actor(stream, repo, headers, auth_limiter)? else {
         return Ok(());
     };
     let rest = rest.trim_matches('/');
@@ -964,11 +1031,12 @@ fn api_write_route(
     repo: &Path,
     headers: &str,
     body: &[u8],
+    auth_limiter: &AuthLimiter,
 ) -> Result<(), String> {
     // Auth failures are explicit and never log the token (AC4). #192: the
     // token is resolved once and the workflow actor is derived from its
     // label server-side.
-    let Some(actor_id) = require_bearer_actor(stream, repo, headers)? else {
+    let Some(actor_id) = require_bearer_actor(stream, repo, headers, auth_limiter)? else {
         return Ok(());
     };
     let payload = match std::str::from_utf8(body) {
@@ -1768,6 +1836,7 @@ fn write_response(
         409 => "Conflict",
         411 => "Length Required",
         413 => "Content Too Large",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         _ => "Error",
