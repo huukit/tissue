@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "tissue-cli"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "clap",
  "clap_mangen",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "tissue-core"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "serde",
  "serde_json",
