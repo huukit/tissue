@@ -1034,7 +1034,13 @@ fn serve_cmd(
         None => None,
     };
     let gui_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../gui");
-    serve::serve(repo.to_path_buf(), bind_addr, port, gui_root, prefix.as_deref())
+    serve::serve(
+        repo.to_path_buf(),
+        bind_addr,
+        port,
+        gui_root,
+        prefix.as_deref(),
+    )
 }
 
 #[cfg(test)]

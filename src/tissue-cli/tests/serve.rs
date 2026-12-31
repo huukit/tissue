@@ -513,7 +513,10 @@ fn serve_bind_flag_warns_on_non_loopback_277() {
         err.contains("NON-LOOPBACK"),
         "non-loopback --bind must warn loudly: {err}"
     );
-    assert!(err.contains("#277"), "warning references the proxy rule: {err}");
+    assert!(
+        err.contains("#277"),
+        "warning references the proxy rule: {err}"
+    );
 
     let err = start("127.0.0.1");
     assert!(
