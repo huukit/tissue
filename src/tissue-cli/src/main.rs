@@ -14,7 +14,9 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use tissue_cli::cli::{Cli, Commands, ProjectCommands, ReleaseCommands, TokenCommands};
+use tissue_cli::cli::{
+    AccountCommands, Cli, Commands, ProjectCommands, ReleaseCommands, TokenCommands,
+};
 use tissue_core::git;
 use tissue_core::human::{matches_query, valid_issue_id, IssueFile, IssueStatus, IssueType};
 use tissue_core::releases::Releases;
@@ -189,6 +191,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Commands::Push { force_with_lease } => push_cmd(&repo, force_with_lease),
         Commands::Release { command } => release_cmd(&repo, command),
         Commands::Project { command } => project_cmd(&repo, command),
+        Commands::Account { command } => account_cmd(&repo, command),
         Commands::Token { command } => token_cmd(&repo, command),
         Commands::DevFixture { id, scenario, seed } => dev_fixture_cmd(&repo, &id, &scenario, seed),
     }
@@ -257,6 +260,105 @@ fn project_cmd(repo: &Path, command: ProjectCommands) -> Result<(), String> {
                 .map(|(_, p)| p.clone())
                 .unwrap_or_default();
             println!("removed project {name} (prefix {prefix})");
+            Ok(())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Accounts (#276): argon2id credentials in gitignored storage
+// ---------------------------------------------------------------------------
+
+fn converge_auth_gitignore(
+    repo: &Path,
+    grepo: &git::Repo,
+    author: &git::Author,
+) -> Result<(), String> {
+    let missing = tissue_core::accounts::missing_auth_gitignore_entries(repo)?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let path = repo.join(".gitignore");
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    for entry in missing {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(entry);
+        text.push('\n');
+    }
+    std::fs::write(&path, text).map_err(|e| format!("writing .gitignore: {e}"))?;
+    grepo
+        .commit_path(
+            ".gitignore",
+            author,
+            "account auth: converge secret gitignore",
+        )
+        .map_err(|e| format!("committing .gitignore: {e}"))?;
+    Ok(())
+}
+
+fn read_account_password() -> Result<String, String> {
+    match std::env::var("TISSUE_ACCOUNT_PASSWORD") {
+        Ok(password) => Ok(password),
+        Err(std::env::VarError::NotPresent) => {
+            rpassword::prompt_password("Password: ").map_err(|e| format!("reading password: {e}"))
+        }
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("TISSUE_ACCOUNT_PASSWORD is not valid UTF-8".to_string())
+        }
+    }
+}
+
+fn account_cmd(repo: &Path, command: AccountCommands) -> Result<(), String> {
+    require_repo(repo)?;
+    let grepo = git::Repo::open(repo).map_err(|e| format!("opening git repo: {e}"))?;
+    let store = tissue_core::accounts::AccountStore::new(grepo.clone());
+    match command {
+        AccountCommands::List => {
+            let accounts = store.list()?;
+            if accounts.is_empty() {
+                println!("no accounts");
+            }
+            for account in accounts {
+                println!("{}\tcreated {}", account.username, account.created);
+            }
+            Ok(())
+        }
+        AccountCommands::Add { name, actor } => {
+            let author = actor_from(&actor).author;
+            converge_auth_gitignore(repo, &grepo, &author)?;
+            let password = read_account_password()?;
+            store.add(&name, &password, &now_utc())?;
+            grepo
+                .commit_empty(&author, &format!("account add: {name}"))
+                .map_err(|e| format!("writing account audit commit: {e}"))?;
+            println!("added account {name}");
+            Ok(())
+        }
+        AccountCommands::Remove { name, actor } => {
+            let author = actor_from(&actor).author;
+            converge_auth_gitignore(repo, &grepo, &author)?;
+            let sessions = tissue_core::accounts::SessionStore::from_env(grepo.clone());
+            sessions.revoke_user(&name, tissue_core::accounts::now_unix())?;
+            store.remove(&name)?;
+            grepo
+                .commit_empty(&author, &format!("account remove: {name}"))
+                .map_err(|e| format!("writing account audit commit: {e}"))?;
+            println!("removed account {name} and revoked its sessions");
+            Ok(())
+        }
+        AccountCommands::Passwd { name, actor } => {
+            let author = actor_from(&actor).author;
+            converge_auth_gitignore(repo, &grepo, &author)?;
+            let password = read_account_password()?;
+            let sessions = tissue_core::accounts::SessionStore::from_env(grepo.clone());
+            sessions.revoke_user(&name, tissue_core::accounts::now_unix())?;
+            store.passwd(&name, &password)?;
+            grepo
+                .commit_empty(&author, &format!("account passwd: {name}"))
+                .map_err(|e| format!("writing account audit commit: {e}"))?;
+            println!("updated password for {name} and revoked its sessions");
             Ok(())
         }
     }

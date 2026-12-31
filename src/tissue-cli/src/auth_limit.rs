@@ -11,11 +11,7 @@ const REQUEST_WINDOW: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum AuthKey {
     Ip(IpAddr),
-    #[allow(dead_code)]
-    Login {
-        ip: IpAddr,
-        username: String,
-    },
+    Login { ip: IpAddr, username: String },
 }
 
 #[derive(Default)]
@@ -104,7 +100,6 @@ impl AuthLimiter {
         Ok(None)
     }
 
-    #[allow(dead_code)]
     pub fn reset(&self, key: &AuthKey) -> Result<(), String> {
         self.lock()?.failures.remove(key);
         Ok(())

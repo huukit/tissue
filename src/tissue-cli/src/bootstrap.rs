@@ -152,31 +152,24 @@ fn init_issue_repo(
         .commit_all_if_changed(&tissue_author(), "tissue init: config.yml")
         .map_err(|e| format!("committing config.yml: {e}"))?;
 
-    // #169: the secrets file must never be committed — make sure the issue
-    // repo's .gitignore ignores `.tissue/secrets.yml` (append if a
-    // .gitignore already exists, create otherwise).
     let gitignore_path = root.join(".gitignore");
     let original = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
     let mut gi = original.clone();
-    if !gi.lines().any(|l| l.trim() == ".tissue/secrets.yml") {
-        if !gi.is_empty() && !gi.ends_with('\n') {
+    for entry in tissue_core::accounts::AUTH_GITIGNORE_ENTRIES {
+        if !gi.lines().any(|line| line.trim() == entry) {
+            if !gi.is_empty() && !gi.ends_with('\n') {
+                gi.push('\n');
+            }
+            gi.push_str(entry);
             gi.push('\n');
         }
-        gi.push_str("# tissue: agent API keys and other secrets live here, never in git (#169)\n.tissue/secrets.yml\n");
-    }
-    // #242: atomic-write tmp files must never be staged or committed.
-    if !gi.lines().any(|l| l.trim() == "**/*.tmp") {
-        if !gi.is_empty() && !gi.ends_with('\n') {
-            gi.push('\n');
-        }
-        gi.push_str("# tissue: atomic-write temp files (#242)\n**/*.tmp\n");
     }
     if gi != original {
         std::fs::write(&gitignore_path, gi).map_err(|e| format!("writing .gitignore: {e}"))?;
         grepo
             .commit_all_if_changed(
                 &tissue_author(),
-                "tissue init: gitignore secrets.yml and tmp files",
+                "tissue init: gitignore secret and tmp files",
             )
             .map_err(|e| format!("committing .gitignore: {e}"))?;
     }

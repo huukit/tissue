@@ -205,6 +205,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: ProjectCommands,
     },
+    /// Human account subcommands: add / remove / list / passwd (#276).
+    Account {
+        #[command(subcommand)]
+        command: AccountCommands,
+    },
     /// API token subcommands: issue / list / revoke / rotate (#159, #282).
     /// Secrets are stored as SHA-256 hashes only — the plaintext is printed once.
     Token {
@@ -248,6 +253,37 @@ pub enum ProjectCommands {
         /// Remove even if issues with the project's prefix exist.
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AccountCommands {
+    /// Add a human account. Password is prompted without echo or read from
+    /// TISSUE_ACCOUNT_PASSWORD for automation; it is never an argv field.
+    Add {
+        /// Account username (1-64 letters, digits, '.', '_' or '-').
+        name: String,
+        /// Human identity recorded in the empty audit commit.
+        #[arg(long, value_name = "ID", default_value = "human:local")]
+        actor: String,
+    },
+    /// Remove a human account and revoke its active sessions.
+    Remove {
+        /// Account username.
+        name: String,
+        /// Human identity recorded in the empty audit commit.
+        #[arg(long, value_name = "ID", default_value = "human:local")]
+        actor: String,
+    },
+    /// List account usernames and creation timestamps, never password hashes.
+    List,
+    /// Replace an account password and revoke its active sessions.
+    Passwd {
+        /// Account username.
+        name: String,
+        /// Human identity recorded in the empty audit commit.
+        #[arg(long, value_name = "ID", default_value = "human:local")]
+        actor: String,
     },
 }
 
