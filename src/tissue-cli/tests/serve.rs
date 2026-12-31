@@ -743,3 +743,38 @@ fn serve_slow_clients_release_slots_after_timeout_279() {
     );
     drop(slow);
 }
+
+#[test]
+fn api_no_store_and_static_unchanged_281() {
+    let scratch = Scratch::new("no-store-281");
+    let server = start_server(&scratch);
+    let addr = server.addr;
+
+    let (status, headers, _) = http(
+        &addr,
+        "GET /api/meta HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(status.contains("200"), "{status}");
+    assert!(headers.contains("Cache-Control: no-store\r\n"), "{headers}");
+
+    let (status, headers, _) = http(
+        &addr,
+        "GET /api/NOPE HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(status.contains("404"), "{status}");
+    assert!(headers.contains("Cache-Control: no-store\r\n"), "{headers}");
+
+    let (status, headers, _) = http(
+        &addr,
+        "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(status.contains("200"), "{status}");
+    assert!(!headers.contains("Cache-Control:"), "{headers}");
+
+    let (status, headers, _) = http(
+        &addr,
+        "POST /index.html HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+    assert!(status.contains("405"), "{status}");
+    assert!(!headers.contains("Cache-Control:"), "{headers}");
+}

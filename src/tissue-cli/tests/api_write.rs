@@ -1737,6 +1737,7 @@ fn write_request_cap_precedes_auth_280() {
     let limited = raw_http(&addr, request);
     assert!(limited.contains(" 429 "), "{limited}");
     assert!(limited.contains("Retry-After:"), "{limited}");
+    assert!(limited.contains("Cache-Control: no-store\r\n"), "{limited}");
 
     let logs = String::from_utf8_lossy(&server.stop()).into_owned();
     assert!(

@@ -311,7 +311,7 @@ fn handle(
 
     // Outside /api the viewer stays read-only: GET only (405 with JSON error).
     if method != "GET" {
-        return respond_json(
+        return respond_static_json(
             &mut stream,
             405,
             "{\"error\":\"read-only viewer: GET only\"}",
@@ -824,16 +824,17 @@ fn audit_auth_event(ip: IpAddr, actor: Option<&str>, event: &str) {
 }
 
 fn respond_rate_limited(stream: &mut TcpStream, retry: Duration) -> Result<(), String> {
-    let body = "{\"error\":\"too many requests\"}";
-    let head = format!(
-        "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nRetry-After: {}\r\nConnection: close\r\n\r\n",
-        body.len(),
+    let headers = format!(
+        "Cache-Control: no-store\r\nRetry-After: {}\r\n",
         retry.as_secs().max(1)
     );
-    stream
-        .write_all(head.as_bytes())
-        .and_then(|_| stream.write_all(body.as_bytes()))
-        .map_err(|e| format!("writing response: {e}"))
+    write_response(
+        stream,
+        429,
+        "application/json",
+        b"{\"error\":\"too many requests\"}",
+        &headers,
+    )
 }
 
 /// Shared bearer gate for write-ish routes (#159/#174): 503 when no token
@@ -1805,7 +1806,7 @@ fn static_route(stream: &mut TcpStream, path: &str, gui_root: &Path) -> Result<(
         .split('/')
         .any(|seg| seg.is_empty() || seg == ".." || seg.starts_with('.'))
     {
-        return respond_json(stream, 404, "{\"error\":\"not found\"}");
+        return respond_static_json(stream, 404, "{\"error\":\"not found\"}");
     }
     let (bytes, ctype) = match rel {
         "index.html" => (gui_index_html().as_bytes(), "text/html; charset=utf-8"),
@@ -1814,9 +1815,9 @@ fn static_route(stream: &mut TcpStream, path: &str, gui_root: &Path) -> Result<(
             "application/javascript; charset=utf-8",
         ),
         "style.css" => (GUI_STYLE_CSS.as_bytes(), "text/css; charset=utf-8"),
-        _ => return respond_json(stream, 404, "{\"error\":\"not found\"}"),
+        _ => return respond_static_json(stream, 404, "{\"error\":\"not found\"}"),
     };
-    write_response(stream, 200, ctype, bytes)
+    write_response(stream, 200, ctype, bytes, "")
 }
 
 fn write_response(
@@ -1824,6 +1825,7 @@ fn write_response(
     status: u16,
     ctype: &str,
     body: &[u8],
+    extra_headers: &str,
 ) -> Result<(), String> {
     let reason = match status {
         200 => "OK",
@@ -1842,7 +1844,7 @@ fn write_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream
@@ -1852,7 +1854,17 @@ fn write_response(
 }
 
 fn respond_json(stream: &mut TcpStream, status: u16, body: &str) -> Result<(), String> {
-    write_response(stream, status, "application/json", body.as_bytes())
+    write_response(
+        stream,
+        status,
+        "application/json",
+        body.as_bytes(),
+        "Cache-Control: no-store\r\n",
+    )
+}
+
+fn respond_static_json(stream: &mut TcpStream, status: u16, body: &str) -> Result<(), String> {
+    write_response(stream, status, "application/json", body.as_bytes(), "")
 }
 
 /// #196: sanitize an error string for an API response body — strip absolute

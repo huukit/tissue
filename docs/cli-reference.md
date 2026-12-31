@@ -368,6 +368,9 @@ Set `TISSUE_LOGIN_MAX_FAILURES` and `TISSUE_LOGIN_WINDOW_SECS` to positive
 integers to override those failure-limit defaults. Failures and lockouts are
 audit-logged to stderr without token material (#280).
 
+All `/api/*` responses, including errors and `429` responses, include
+`Cache-Control: no-store` (#281). Static GUI responses are unchanged.
+
 ---
 
 ## `tissue token <SUBCOMMAND>` (#159)
