@@ -7,6 +7,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tissue_core::git;
 use tissue_core::human::{IssueFile, IssueStatus, ReleaseFile};
@@ -34,6 +35,7 @@ pub const DEFAULT_PORT: u16 = 7323;
 /// #193 (review Finding 2): pre-auth request-size limits. All API payloads
 /// are small JSON; anything bigger is hostile, not legitimate.
 const DEFAULT_MAX_BODY_BYTES: u64 = 1024 * 1024; // 1 MiB
+const DEFAULT_SOCKET_TIMEOUT_SECS: u64 = 30;
 const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES_TOTAL: usize = 16 * 1024;
@@ -47,6 +49,20 @@ fn max_body_bytes() -> u64 {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_MAX_BODY_BYTES)
+}
+
+fn socket_timeout() -> Duration {
+    let secs = std::env::var("TISSUE_SOCKET_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(DEFAULT_SOCKET_TIMEOUT_SECS);
+    Duration::from_secs(secs)
+}
+
+fn set_socket_timeouts(stream: &TcpStream, timeout: Duration) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))
 }
 
 /// Read one line (through `\n`), capped at `cap` bytes — a client must not
@@ -124,6 +140,7 @@ pub fn serve(
     const MAX_CONNECTIONS: usize = 64;
     let mut handles: std::collections::VecDeque<std::thread::JoinHandle<()>> =
         std::collections::VecDeque::new();
+    let timeout = socket_timeout();
     for stream in listener.incoming() {
         // Reap finished handlers first so the cap reflects live work.
         while let Some(h) = handles.front() {
@@ -135,6 +152,10 @@ pub fn serve(
         }
         match stream {
             Ok(mut s) => {
+                if let Err(e) = set_socket_timeouts(&s, timeout) {
+                    eprintln!("warning: could not set socket timeouts: {e}");
+                    continue;
+                }
                 if handles.len() >= MAX_CONNECTIONS {
                     let _ = s.write_all(
                         b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -1827,6 +1848,26 @@ fn json_list(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socket_timeouts_are_applied_to_accepted_streams() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _client = TcpStream::connect(addr).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let timeout = Duration::from_millis(25);
+        set_socket_timeouts(&stream, timeout).unwrap();
+        let read_timeout = stream.read_timeout().unwrap().expect("read timeout set");
+        let write_timeout = stream.write_timeout().unwrap().expect("write timeout set");
+        assert!(
+            read_timeout >= timeout,
+            "read timeout rounded down: {read_timeout:?}"
+        );
+        assert!(
+            write_timeout >= timeout,
+            "write timeout rounded down: {write_timeout:?}"
+        );
+    }
 
     #[test]
     fn json_str_escapes_control_chars() {

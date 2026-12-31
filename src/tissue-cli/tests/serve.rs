@@ -658,3 +658,88 @@ fn serve_normal_write_within_cap_still_works() {
         "created issue listed: {status} {list}"
     );
 }
+
+#[test]
+fn serve_slow_clients_release_slots_after_timeout_279() {
+    fn probe(addr: &SocketAddr, request: &str) -> Result<String, String> {
+        let mut stream = TcpStream::connect_timeout(addr, std::time::Duration::from_secs(1))
+            .map_err(|e| format!("connect: {e}"))?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_millis(100)))
+            .map_err(|e| format!("read timeout: {e}"))?;
+        stream
+            .set_write_timeout(Some(std::time::Duration::from_millis(100)))
+            .map_err(|e| format!("write timeout: {e}"))?;
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|e| format!("write request: {e}"))?;
+        let mut reader = BufReader::new(stream);
+        let mut status = String::new();
+        reader
+            .read_line(&mut status)
+            .map_err(|e| format!("read status: {e}"))?;
+        if status.contains("503") {
+            return Ok(status);
+        }
+        let mut rest = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut rest)
+            .map_err(|e| format!("read response: {e}"))?;
+        Ok(status)
+    }
+
+    let scratch = Scratch::new("slow-client-279");
+    let server = start_server_with_env(&scratch, &[("TISSUE_SOCKET_TIMEOUT_SECS", "5")]);
+    let addr = server.addr;
+    let mut slow = Vec::new();
+    for _ in 0..64 {
+        let mut stream = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1))
+            .expect("connect slow client");
+        stream
+            .write_all(b"GET /api/meta HTTP/1.1\r\n")
+            .expect("write partial request");
+        stream.flush().expect("flush partial request");
+        slow.push(stream);
+    }
+
+    let request = "GET /api/meta HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let mut last_response = String::new();
+    let mut capped = false;
+    for _ in 0..20 {
+        match probe(&addr, request) {
+            Ok(status) => {
+                if status.contains("503") {
+                    capped = true;
+                    break;
+                }
+                last_response = status;
+            }
+            Err(e) => last_response = e,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        capped,
+        "#279: 64 partial requests must exhaust the handler cap: {last_response}"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(5500));
+    let mut recovered = false;
+    for _ in 0..20 {
+        match probe(&addr, request) {
+            Ok(status) => {
+                if status.contains("200") {
+                    recovered = true;
+                    break;
+                }
+                last_response = status;
+            }
+            Err(e) => last_response = e,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        recovered,
+        "#279: timed-out clients must release their slots: {last_response}"
+    );
+    drop(slow);
+}

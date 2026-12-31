@@ -357,6 +357,10 @@ capped at 1 MiB — override with the `TISSUE_MAX_BODY_BYTES` env var; a larger
 invalid `Content-Length` on POST/PUT with `400`, `Transfer-Encoding: chunked`
 with `411`, and oversized request lines/header blocks with `400`/`431`.
 
+Accepted sockets have 30-second read and write timeouts so partial pre-auth
+requests cannot hold all 64 connection handlers indefinitely (#279). Set
+`TISSUE_SOCKET_TIMEOUT_SECS` to a positive integer to override the default.
+
 ---
 
 ## `tissue token <SUBCOMMAND>` (#159)
