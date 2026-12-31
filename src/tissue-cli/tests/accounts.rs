@@ -578,3 +578,64 @@ fn login_failures_are_generic_and_locked_out_276() {
     assert!(!logs.contains("bad-password"), "{logs}");
     assert!(!logs.contains("$argon2"), "{logs}");
 }
+
+#[test]
+fn binary_only_serve_starts_and_creates_sessions_without_git_276() {
+    let repo = Scratch::new("no-git");
+    let password = "correct horse battery";
+    let empty_path = repo.root.join("empty-path");
+    std::fs::create_dir(&empty_path).unwrap();
+    let path_env = [("PATH", empty_path.to_str().unwrap())];
+    let server = start_server(&repo, &path_env);
+    let addr = server.addr;
+    let index = http(&addr, &request("GET", "/", "", None, None, None));
+    assert!(index.status.contains("200"), "{}", index.status);
+    let me = http(&addr, &request("GET", "/api/me", "", None, None, None));
+    assert!(me.status.contains("200"), "{}", me.body);
+    assert_eq!(json_body(&me)["authenticated"], false);
+    assert_eq!(json_body(&me)["accounts_enabled"], false);
+    let logs = String::from_utf8_lossy(&server.stop()).into_owned();
+    assert!(!logs.contains("git CLI not found"), "{logs}");
+
+    repo.add_account("alice", password);
+    let server = start_server(&repo, &path_env);
+    let addr = server.addr;
+    let login = http(
+        &addr,
+        &request(
+            "POST",
+            "/api/login",
+            r#"{"username":"alice","password":"correct horse battery"}"#,
+            None,
+            None,
+            None,
+        ),
+    );
+    assert!(login.status.contains("200"), "{}", login.body);
+    let cookie = header(&login.headers, "set-cookie")
+        .and_then(|value| value.split(';').next())
+        .unwrap()
+        .to_string();
+    let session_id = cookie
+        .strip_prefix("tissue_session=")
+        .expect("session cookie");
+    let me = http(
+        &addr,
+        &request("GET", "/api/me", "", Some(&cookie), None, None),
+    );
+    assert!(me.status.contains("200"), "{}", me.body);
+    assert_eq!(json_body(&me)["authenticated"], true);
+    let issues = http(
+        &addr,
+        &request("GET", "/api/issues", "", Some(&cookie), None, None),
+    );
+    assert!(issues.status.contains("200"), "{}", issues.body);
+
+    let logs = String::from_utf8_lossy(&server.stop()).into_owned();
+    assert!(!logs.contains("git CLI not found"), "{logs}");
+    assert!(!logs.contains(password), "{logs}");
+    assert!(!logs.contains(session_id), "{logs}");
+    let sessions = std::fs::read_to_string(repo.root.join(".tissue/sessions.yml")).unwrap();
+    assert!(sessions.contains("id_sha256"), "{sessions}");
+    assert!(!sessions.contains(session_id), "{sessions}");
+}

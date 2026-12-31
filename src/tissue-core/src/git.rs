@@ -129,6 +129,20 @@ impl Repo {
         })
     }
 
+    pub fn open_without_cli(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        if !root.join(".git").exists() {
+            return Err(Error::Io(format!(
+                "not a git working tree (no `.git` in {})",
+                root.display()
+            )));
+        }
+        Ok(Repo {
+            mutation_lock: mutation_lock_for(&root),
+            root,
+        })
+    }
+
     /// `tissue init`: create a fresh issue repo at `root`
     /// (git init + initial empty commit + `.tissue/` skeleton).
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {

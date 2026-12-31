@@ -115,8 +115,8 @@ pub fn serve(
             repo.display()
         ));
     }
-    let grepo =
-        tissue_core::git::Repo::open(&repo).map_err(|e| format!("opening git repo: {e}"))?;
+    let grepo = tissue_core::git::Repo::open_without_cli(&repo)
+        .map_err(|e| format!("opening git repo: {e}"))?;
     let accounts = AccountStore::new(grepo.clone());
     let sessions = SessionStore::from_env(grepo);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
