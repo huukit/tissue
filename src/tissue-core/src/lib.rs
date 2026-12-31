@@ -3,6 +3,7 @@
 //! Formats, sync loop, proposal state machine, and git operations.
 //! UI-free by design: no interface crate implements business logic here.
 
+pub mod accounts;
 pub mod agent;
 pub mod config;
 pub mod fixture;

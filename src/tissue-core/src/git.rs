@@ -200,6 +200,61 @@ impl Repo {
         self.commit_all_locked(author, message)
     }
 
+    pub fn commit_empty(&self, author: &Author, message: &str) -> Result<String> {
+        let _guard = self.mutation_lock.lock().unwrap();
+        let tree = git(&self.root, &["rev-parse", "HEAD^{tree}"])?;
+        let parent = git(&self.root, &["rev-parse", "HEAD"])?;
+        let tree = tree.trim();
+        let parent = parent.trim();
+        let commit = git(
+            &self.root,
+            &[
+                "-c",
+                &format!("user.name={}", author.name),
+                "-c",
+                &format!("user.email={}", author.email),
+                "commit-tree",
+                tree,
+                "-p",
+                parent,
+                "-m",
+                message,
+            ],
+        )?;
+        let commit = commit.trim();
+        git(&self.root, &["update-ref", "HEAD", commit])?;
+        self.head_short()
+    }
+
+    pub fn commit_path(&self, rel_path: &str, author: &Author, message: &str) -> Result<String> {
+        if rel_path.is_empty()
+            || rel_path.starts_with('/')
+            || rel_path
+                .split('/')
+                .any(|part| part.is_empty() || matches!(part, "." | ".."))
+        {
+            return Err(Error::PathOutsideRepo(rel_path.to_string()));
+        }
+        let _guard = self.mutation_lock.lock().unwrap();
+        git(&self.root, &["add", "--", rel_path])?;
+        git(
+            &self.root,
+            &[
+                "-c",
+                &format!("user.name={}", author.name),
+                "-c",
+                &format!("user.email={}", author.email),
+                "commit",
+                "--only",
+                "-m",
+                message,
+                "--",
+                rel_path,
+            ],
+        )?;
+        self.head_short()
+    }
+
     /// #242: run `f` while holding this repo's mutation lock. Use for
     /// write+commit sequences that must be atomic: a concurrent `git add -A`
     /// must never observe a temp file mid-rename (readdir lists
@@ -513,6 +568,55 @@ mod tests {
         assert!(log.contains("agent:dev-1"));
         assert!(log.contains("add issue"));
         assert_eq!(repo.head_short().unwrap(), head);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_audit_commit_never_includes_staged_secrets() {
+        let (dir, repo) = temp_repo("empty-audit");
+        let author = Author {
+            name: "human:alice".into(),
+            email: "human-alice@tissue.local".into(),
+        };
+        std::fs::write(dir.join("tracked.txt"), "base").unwrap();
+        repo.commit_all(&author, "base").unwrap();
+        std::fs::write(dir.join(".tissue/accounts.yml"), "secret").unwrap();
+        git(&dir, &["add", "-f", ".tissue/accounts.yml"]).unwrap();
+        let tree_before = git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        let count_before = repo.commit_count().unwrap();
+        repo.commit_empty(&author, "account add: alice").unwrap();
+        assert_eq!(repo.commit_count().unwrap(), count_before + 1);
+        assert_eq!(
+            git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap(),
+            tree_before
+        );
+        let logged = git(&dir, &["log", "-1", "--format=%an <%ae> %s"]).unwrap();
+        assert!(logged.contains("human:alice"), "{logged}");
+        assert!(logged.contains("account add: alice"), "{logged}");
+        let committed = git(&dir, &["ls-tree", "-r", "HEAD", "--name-only"]).unwrap();
+        assert!(!committed.contains("accounts.yml"), "{committed}");
+        let staged = git(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+        assert!(staged.contains("accounts.yml"), "{staged}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn path_limited_commit_excludes_other_staged_files() {
+        let (dir, repo) = temp_repo("path-commit");
+        let author = Author {
+            name: "human:alice".into(),
+            email: "human-alice@tissue.local".into(),
+        };
+        std::fs::write(dir.join(".gitignore"), ".tissue/accounts.yml\n").unwrap();
+        std::fs::write(dir.join(".tissue/accounts.yml"), "secret").unwrap();
+        git(&dir, &["add", "-f", ".tissue/accounts.yml"]).unwrap();
+        repo.commit_path(".gitignore", &author, "converge gitignore")
+            .unwrap();
+        let committed = git(&dir, &["ls-tree", "-r", "HEAD", "--name-only"]).unwrap();
+        assert!(committed.contains(".gitignore"), "{committed}");
+        assert!(!committed.contains("accounts.yml"), "{committed}");
+        let staged = git(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+        assert!(staged.contains("accounts.yml"), "{staged}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

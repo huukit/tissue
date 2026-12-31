@@ -10,6 +10,7 @@ rust-version.workspace = true
 tissue-core = { path = "../tissue-core" }
 clap = { workspace = true }
 serde_json = { workspace = true }
+rpassword = "7"
 
 # #213: man-page generator bin (gen-man) only — never a runtime dependency.
 [dev-dependencies]
