@@ -7,10 +7,12 @@ idempotency guards, migration path, and path defaults matching the units.
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "deploy" / "install.sh"
+PREFLIGHT = REPO / "deploy" / "exposure-preflight.sh"
 UNIT = (REPO / "deploy" / "tissue.service").read_text()
 
 
@@ -19,6 +21,28 @@ def check(cond: bool, msg: str) -> None:
         print(f"FAIL: {msg}")
         sys.exit(1)
     print(f"ok: {msg}")
+
+
+def run_preflight(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(PREFLIGHT), *args],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+def write_clean_repo(root: Path) -> None:
+    (root / ".tissue").mkdir(parents=True)
+    (root / ".tissue" / "config.yml").write_text(
+        "project: demo\n"
+        "tokens:\n"
+        "  - id: tok-01\n"
+        "    label: agent:test\n"
+        f"    sha256: {'a' * 64}\n"
+        "    created: 2026-12-31T00:00:00Z\n"
+    )
+    (root / ".gitignore").write_text(".tissue/secrets.yml\n**/*.tmp\n")
 
 
 def main() -> None:
@@ -79,6 +103,107 @@ def main() -> None:
     check('service_action=start' in utext and 'service_action=restart' in utext
           and 'sysctl "$service_action" tissue.service' in utext,
           "#271: stale inactive services are started and active services restarted")
+
+    check(PREFLIGHT.is_file(), "deploy/exposure-preflight.sh exists")
+    r = subprocess.run(["bash", "-n", str(PREFLIGHT)], capture_output=True, text=True)
+    check(r.returncode == 0, f"preflight bash -n clean ({r.stderr.strip() or 'no output'})")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        clean = Path(tmp) / "clean"
+        write_clean_repo(clean)
+        r = run_preflight(str(clean))
+        check(r.returncode == 0, f"#282: hash-only clean repo passes ({r.stderr.strip()})")
+        check(r.stdout.count("OK:") == 3, "#282: clean repo prints three short OK lines")
+
+        legacy = Path(tmp) / "legacy"
+        write_clean_repo(legacy)
+        config = legacy / ".tissue" / "config.yml"
+        config.write_text(config.read_text() + 'api_token: "plain-secret"\n')
+        r = run_preflight(str(legacy))
+        output = r.stdout + r.stderr
+        check(r.returncode != 0, "#282: plaintext api_token refuses exposure")
+        check("legacy plaintext" in output and "tissue token rotate" in output,
+              "#282: legacy token failure includes migration remediation")
+        check("plain-secret" not in output, "#282: remediation never echoes the plaintext token")
+
+        legacy_key = Path(tmp) / "legacy-key"
+        write_clean_repo(legacy_key)
+        (legacy_key / ".tissue" / "config.yml").write_text(
+            "project: demo\nlegacy_plaintext_token: another-secret\n"
+        )
+        r = run_preflight(str(legacy_key))
+        output = r.stdout + r.stderr
+        check(r.returncode != 0, "#282: legacy_plaintext_token key refuses exposure")
+        check("another-secret" not in output, "#282: legacy key value is never printed")
+
+        for name, present, missing in [
+            ("missing-secrets", "**/*.tmp\n", ".tissue/secrets.yml"),
+            ("missing-tmp", ".tissue/secrets.yml\n", "**/*.tmp"),
+        ]:
+            root = Path(tmp) / name
+            write_clean_repo(root)
+            (root / ".gitignore").write_text(present)
+            r = run_preflight(str(root))
+            output = r.stdout + r.stderr
+            check(r.returncode != 0 and missing in output,
+                  f"#282: {name} fails with remediation for {missing}")
+
+        no_gitignore = Path(tmp) / "no-gitignore"
+        write_clean_repo(no_gitignore)
+        (no_gitignore / ".gitignore").unlink()
+        r = run_preflight(str(no_gitignore))
+        output = r.stdout + r.stderr
+        check(r.returncode != 0 and ".tissue/secrets.yml" in output and "**/*.tmp" in output,
+              "#282: missing .gitignore fails with both required entries")
+
+        weak_accounts = Path(tmp) / "weak-accounts"
+        write_clean_repo(weak_accounts)
+        (weak_accounts / ".tissue" / "accounts.yml").write_text(
+            "accounts:\n"
+            "  - username: alice\n"
+            "    password: \"account-plain-secret\"\n"
+        )
+        r = run_preflight(str(weak_accounts))
+        output = r.stdout + r.stderr
+        check(r.returncode != 0 and "argon2id" in output,
+              "#282: non-argon2 account password refuses exposure")
+        check("account-plain-secret" not in output,
+              "#282: account remediation never echoes the password")
+
+        argon2i_accounts = Path(tmp) / "argon2i-accounts"
+        write_clean_repo(argon2i_accounts)
+        (argon2i_accounts / ".tissue" / "accounts.yml").write_text(
+            "accounts:\n"
+            "  - username: alice\n"
+            "    password_digest: \"$argon2i$v=19$m=65536,t=3,p=4$abcdefgh$abcdefgh\"\n"
+        )
+        r = run_preflight(str(argon2i_accounts))
+        check(r.returncode != 0, "#282: argon2i is not accepted as argon2id")
+
+        strong_accounts = Path(tmp) / "strong-accounts"
+        write_clean_repo(strong_accounts)
+        (strong_accounts / ".tissue" / "accounts.yml").write_text(
+            "accounts:\n"
+            "  - username: alice\n"
+            "    password_hash: \"$argon2id$v=19$m=65536,t=3,p=4$abcdefgh$abcdefgh\"\n"
+        )
+        r = run_preflight(str(strong_accounts))
+        check(r.returncode == 0 and "account password entries use argon2id" in r.stdout,
+              "#282: argon2id account entries pass")
+
+        r = run_preflight(str(Path(tmp) / "does-not-exist"))
+        check(r.returncode == 2 and "repo dir not found" in r.stderr,
+              "#282: missing repo dir fails closed with usage remediation")
+
+        uninitialized = Path(tmp) / "uninitialized"
+        uninitialized.mkdir()
+        r = run_preflight(str(uninitialized))
+        check(r.returncode == 2 and "config not found" in r.stderr,
+              "#282: uninitialized repo fails closed")
+
+        r = run_preflight()
+        check(r.returncode == 2 and "usage:" in r.stderr,
+              "#282: missing repo-dir argument prints usage")
 
     print("ALL DEPLOY-INSTALL TESTS PASSED")
 
