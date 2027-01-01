@@ -57,9 +57,13 @@ Owner-reported cosmetics + fixes after deploying v0.1.8, all landed on main (Tes
 - v0.1.10: #236 PR-stage smoke+container (PR #259), #234 ci-audit workflow (PR #260), #235 split rust jobs (PR #261)
 - v0.1.11: stacked chain merged one-by-one — #242 tmp-race flake fix (#262), #243 man-page freshness guard (#263), #150 branch-hygiene guard (#264), #178 projects-as-main-unit (#265), #239 mobile-responsive (#266); tagged v0.1.11
 
-## Now — v0.1.12: UI polish (#269)
+## Done — v0.1.12 ✓ (UI polish #269, 2026-11-29), v0.1.13 ✓ (serde audit bump #273 + upgrade-timer restart fix #271, 2026-12-31), v0.1.14 ✓ (exposure track, 2026-12-31)
 
-Owner: "make the ui nicer" — one branch `vibe/ui-polish-269` off main: design tokens + dark theme (prefers-color-scheme), type scale, component states, empty states, proposal-diff styling; plain aesthetic kept (#168), #239 mobile preserved, markup/CSS only. Parallel: #267 `vibe/dioxus-188` trial untouched. Gate: Tester PASS → merge → bump → **tag v0.1.12** → owner visual review on the box (light+dark, desktop+phone).
+- v0.1.14 contents: #279–#283 (pre-exposure security fixes from the #278 review), #276 accounts+session auth per ADR-004 (owner-signed), #293/#295 binary-only serve fix, #277 loopback-bind rule + Caddy/443 `--expose` mode
+
+## Now — box exposure cutover (#277, code done in v0.1.14)
+
+Owner actions: enable #149 repo rules (Settings → Rulesets), `tissue account add <you>`, `sudo bash deploy/install.sh --expose <hostname>` from v0.1.14, verify https login + `ss -ltn` shows only 443 public + preflight passes. Then #162/#163 dogfood prep → #3 cutover.
 
 ## Next — owner smoke of v0.1.8 (#140 checklist)
 
