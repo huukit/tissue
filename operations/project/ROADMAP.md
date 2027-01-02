@@ -4,6 +4,8 @@ Project document: where we are and what's next. Milestone definitions live in th
 
 Principle: **simple before featured.** Every stage must work end-to-end before the next one starts. No stage introduces infrastructure the previous stage didn't prove necessary.
 
+Release cuts follow the [release runbook](RELEASE-RUNBOOK.md).
+
 ## Done — Bootstrap ✓
 
 - Product state, problem statement, decisions: `operations/product-owner/STATE.md` ✓
