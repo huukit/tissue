@@ -6,20 +6,23 @@ one as a tissue human-format issue (`.tissue/issues/<ID>/issue.md` per
 operations/product-owner/SPEC-human-format.md). Original body lands in
 the human format; provenance is recorded in a Notes section.
 
-The output directory is a standalone git repo (one repo per project,
-README "Git is the backbone"): the script initializes it if needed and
+With `--write`, the output directory is a standalone git repo (one repo per
+project, README "Git is the backbone"): the script initializes it if needed and
 makes one commit per import batch.
 
 Usage:
     tools/import_github_issues.py --repo huukit/tissue \
-        --issues 1 2 3 --out /path/to/issue-repo [--dry-run]
+        --issues 1 2 3 --out /path/to/issue-repo
     tools/import_github_issues.py --repo huukit/tissue --all --out /tmp/scratch \
-        --dry-run --report report.json     # full-repo dry run with a report (#162)
+        --report report.json
+    tools/import_github_issues.py --repo huukit/tissue --all --out /tmp/scratch \
+        --write --report report.json     # explicit real import (#162)
 
+Dry-run is the default: nothing in the issue repo is written and the full JSON
+report goes to stdout unless --report names a file. --dry-run remains as an
+explicit spelling; --write is required for any repo mutation or commit.
 Repeatability: re-running with the same issue numbers skips issues whose
-directory already exists (use --force to overwrite). `--dry-run` writes
-nothing and prints/exports a full report (counts by state, id mapping,
-label->tag mapping, comment counts, skips, failures).
+directory already exists (use --force with --write to overwrite).
 """
 
 from __future__ import annotations
@@ -117,17 +120,21 @@ def sanitize_label(name: str) -> str | None:
 def render_comment_records(issue: dict, tid: str) -> list[dict]:
     """Comments -> agent.jsonl observation records (#162): the AI format
     carries the discussion, the human format stays editorial."""
+    raw_comments = issue.get("comments") or []
+    if isinstance(raw_comments, dict):
+        comments = raw_comments.get("nodes") or []
+    else:
+        comments = raw_comments
     records = []
-    comments = (issue.get("comments") or {}).get("nodes") or issue.get("comments") or []
-    for i, c in enumerate(comments, start=1):
-        if isinstance(c, dict) and "nodes" in c:
-            continue
-        author = c.get("author", {}).get("login", "unknown") if isinstance(c, dict) else "unknown"
-        body = c.get("body", "") if isinstance(c, dict) else str(c)
-        created = c.get("createdAt", "") if isinstance(c, dict) else ""
+    for i, comment in enumerate(comments, start=1):
+        if not isinstance(comment, dict):
+            comment = {"body": str(comment)}
+        author = (comment.get("author") or {}).get("login", "unknown")
+        body = comment.get("body") or ""
+        created = comment.get("createdAt") or ""
         records.append({
             "type": "observation",
-            "ts": created or "",
+            "ts": created,
             "actor": f"github:{author}",
             "data": {
                 "summary": f"Imported comment #{i} from GitHub issue #{issue['number']}",
@@ -291,16 +298,21 @@ def main() -> None:
     )
     ap.add_argument(
         "--force", action="store_true",
-        help="overwrite existing issue directories",
+        help="with --write, overwrite existing issue directories",
     )
-    ap.add_argument(
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument(
         "--dry-run", action="store_true",
-        help="fetch and render, write nothing (#162: implies a full report)",
+        help="explicit no-op mode (this is already the default)",
+    )
+    mode.add_argument(
+        "--write", action="store_true",
+        help="write the issue repo and commit imports (default: dry-run)",
     )
     ap.add_argument(
         "--report", type=Path, default=None,
-        help="write a JSON import report here (counts by state, id mapping, "
-             "label->tag mapping, comment counts, skips, failures) (#162)",
+        help="write a JSON import report here (default dry-run: stdout; counts by state, "
+             "id mapping, label->tag mapping, comment counts, skips, failures) (#162)",
     )
     args = ap.parse_args()
 
@@ -308,19 +320,26 @@ def main() -> None:
         die(f"invalid id prefix (must match [A-Z]+): {args.id_prefix!r}")
     if not re.match(r"^[\w.-]+/[\w.-]+$", args.repo):
         die(f"invalid repo (must be OWNER/NAME): {args.repo!r}")
+    dry_run = not args.write
+    report_to_stdout = dry_run and args.report is None
+
+    def log(message: str) -> None:
+        print(message, file=sys.stderr if report_to_stdout else sys.stdout)
+
     if args.all:
         numbers = list_all_issues(args.repo)
-        print(f"listed {len(numbers)} issue(s) from {args.repo} (state=all)")
+        log(f"listed {len(numbers)} issue(s) from {args.repo} (state=all)")
     else:
         if not args.issues:
             die("pass --issues N... or --all")
         numbers = args.issues
 
+    numbers = list(dict.fromkeys(numbers))
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     report = {
         "repo": args.repo,
         "id_prefix": args.id_prefix,
-        "dry_run": bool(args.dry_run),
+        "dry_run": dry_run,
         "by_state": Counter(),
         "id_mapping": {},
         "label_tag_mapping": {},
@@ -335,7 +354,7 @@ def main() -> None:
         tid = tissue_id(number, args.id_prefix)
         target = args.out / ".tissue" / "issues" / tid / "issue.md"
         if target.exists() and not args.force:
-            print(f"skip {tid}: already imported (use --force)")
+            log(f"skip {tid}: already imported (use --force with --write to overwrite)")
             report["skipped"].append(tid)
             continue
         try:
@@ -358,25 +377,27 @@ def main() -> None:
             if tag is None:
                 report["dropped_labels"][name] += 1
         content = render_issue_md(issue, tid, args.id_prefix, now, args.repo)
-        if args.dry_run:
-            print(f"[dry-run] would write {target} ({len(content)} bytes, {n_comments} comment(s))")
+        if dry_run:
+            log(f"[dry-run] would write {target} ({len(content)} bytes, {n_comments} comment(s))")
             report["imported"].append(tid)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         # #162: comments land in agent.jsonl as observation records.
         records = render_comment_records(issue, tid)
+        stream = target.parent / "agent.jsonl"
         if records:
-            stream = target.parent / "agent.jsonl"
             with stream.open("w") as f:
                 for seq, rec in enumerate(records, start=1):
                     rec["seq"] = seq
                     rec["id"] = f"rec-import-{seq:04d}"
                     rec["refs"] = []
                     f.write(json.dumps(rec) + "\n")
+        elif stream.exists():
+            stream.unlink()
         imported += 1
         report["imported"].append(tid)
-        print(f"imported {tid} <- {args.repo}#{number}")
+        log(f"imported {tid} <- {args.repo}#{number}")
 
     report["by_state"] = dict(report["by_state"])
     report["dropped_labels"] = dict(report["dropped_labels"])
@@ -388,19 +409,21 @@ def main() -> None:
     }
     if args.report:
         args.report.write_text(json.dumps(report, indent=2) + "\n")
-        print(f"report written to {args.report}")
-    print(
+        log(f"report written to {args.report}")
+    elif report_to_stdout:
+        print(json.dumps(report, indent=2))
+    log(
         f"summary: {report['counts']} by_state={report['by_state']} "
         f"labels_dropped={report['dropped_labels']}"
     )
-    if args.dry_run or imported == 0:
+    if dry_run or imported == 0:
         return
 
     init_repo(args.out)
     me = run(["git", "config", "user.name"]).strip() or "tissue import"
     email = run(["git", "config", "user.email"]).strip() or "import@tissue.local"
     commit_batch(args.out, imported, f"{me} <{email}>")
-    print(f"committed {imported} issue(s) to {args.out}")
+    log(f"committed {imported} issue(s) to {args.out}")
 
 
 if __name__ == "__main__":

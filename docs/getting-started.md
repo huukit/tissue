@@ -131,13 +131,17 @@ The import covers **all** issues (open and closed — merged PRs import as
 `closed`), maps labels to tags (sanitized to a safe charset; the reserved
 `needs-review` tag is never imported), and writes comments to each issue's
 `agent.jsonl` as observation records. Re-running is a no-op for existing
-ids (`--force` re-imports). For a full dry run of a repo into a scratch
-dir, writing nothing but a JSON report:
+ids (`--force` with `--write` re-imports). The script is dry-run by default:
+it does not modify the issue repo and emits the full JSON report to stdout.
+Use `--report` to write that report to a file instead:
 
 ```sh
 tools/import_github_issues.py --repo OWNER/REPO --all \
-  --out /tmp/scratch --dry-run --report /tmp/report.json
+  --out /tmp/scratch --report /tmp/report.json
 ```
+
+Real imports require explicit `--write`; combine `--force` with `--write` to
+overwrite existing ids.
 
 **Filesystem remote** configures a bare git remote at the given path
 (created if missing) so every local mutation can be pushed — a
