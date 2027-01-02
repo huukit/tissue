@@ -80,7 +80,7 @@ Long-lived branch, never main; UI-only, API frozen (ADR-002); reproduce the curr
 
 ## Later — PoC dogfood switch (#3)
 
-Run tissue's own issues in tissue. Gates: #140 smoke green + #159 ✔ + #149 ✔ (rules verified live) + #192 ✔. Prep done and merged: #162 (import dry-run), #163 (DOGFOOD-RUNBOOK.md + docs/agent-workflow.md).
+Run tissue's own issues in tissue. Gates: #140 owner smoke pass (OPEN, owner-side) + #159 ✔ + #149 repo rules (OPEN, owner-side — Settings → Branches/Rulesets) + #192 ✔. Prep landed: #162 (import dry-run, #300); #163 runbook in progress. Refs #148 release runbook landed (#299).
 
 ## Explicitly not now
 
